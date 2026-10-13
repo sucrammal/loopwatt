@@ -31,6 +31,9 @@ Professor's guidance for P1:
 > energy over complete action chunks, and checking hardware switching overhead. Those early results
 > should help us decide how to design the controller.
 
+For the full project story (problem, knobs, controller, baselines, H1–H4) read
+[`overview.md`](overview.md) first.
+
 So P1 has three required results, each tied to a controller design decision:
 
 | # | Required result | Controller decision it settles |
@@ -38,6 +41,31 @@ So P1 has three required results, each tied to a controller design decision:
 | R1 | Stable policy on peg insertion at one fixed config (20 trials) | Diffusion Policy, or fall back to ACT (then K drops out and T_a is the only algorithmic knob) |
 | R2 | Latency and energy over **complete action chunks** across modes/clocks | Is adapting K worth it (does L ever approach the chunk duration)? Lower clocks (DVFS) vs race-to-idle? |
 | R3 | Hardware switching overhead (tau_sw), nvpmodel vs GPU clock | Switch modes, clocks, or both; hysteresis h (chunks to wait before switching) |
+
+### How each result moves the project forward
+- **R1 → everything downstream.** Every baseline and comparison needs a policy that works, or there's no
+  "successful task" to count energy for. The fixed config is close to Static-Max, so its success rate is
+  the starting point for **H3**. The DP-vs-ACT decision decides whether K exists as a knob for **H1**.
+  It also checks that the fixed config doesn't stall (G1a), so we lighten the workload now, not in December.
+- **R2 → the hardware half of the lookup table (stage 1)** plus two early checks on **H1**:
+  (a) does the stall boundary fall *inside* our knob range (G1b)? If L is far below every chunk duration,
+  the knobs never interact and H1 is dead. If L is too high everywhere, nothing is feasible.
+  (b) do low power states save energy over a whole chunk (G2)? If race-to-idle wins, the hardware knob
+  becomes "when to idle". The hypotheses stay the same, the controller design changes. R2 also builds the
+  power rig that **H2** and **H4** depend on. Saturday's trial traces give a first servo-vs-Jetson split
+  (an early H4 check).
+- **R3 → whether per-phase switching is possible at all (G3).** H1/H2 assume switching is cheap enough to
+  do at phase boundaries. If mode changes take longer than a chunk or need a reboot, the controller
+  switches GPU clocks only. tau_sw also sets the hysteresis h.
+
+### What we want to find: the stall boundary inside the knob range
+The controller targets **small positive slack**: the lowest-power configuration whose slack stays above
+a safety margin sigma. Negative slack stalls the arm (servos burn power while waiting). Large positive
+slack means the Jetson ran faster than needed and spent power for nothing. A slow board isn't a problem
+in itself: slow configurations are simply ruled out. It only becomes a problem if *even the fastest
+configuration with acceptable action quality* misses the deadline. Then we lighten the workload
+(TensorRT, smaller K, horizon 32, longer T_a). A board that's too fast is equally bad: slack is large
+everywhere, the answer is always "lowest power state", and there's no tradeoff to study.
 
 Stretch (only if R1–R3 are done): offline phase detector on the demos; servo energy breakdown
 (moving / holding / stalled); PyTorch vs TensorRT comparison on the arm.
@@ -69,6 +97,20 @@ Stretch (only if R1–R3 are done): offline phase detector on the demos; servo e
 | tau_sw | Time for a power-state change to take effect (clock at target, latency stable) |
 | async constraint | T_a + d ≤ horizon − (n_obs_steps − 1) = horizon − 1 |
 
+| slack | (time left in the current chunk) − L. Target: small but ≥ sigma (safety margin) |
+
+### Three groups of knobs
+
+| Group | Knobs | When set | Changes L? |
+|---|---|---|---|
+| Fixed by training (frozen in P1) | horizon, n_obs_steps, cameras, image resize | At training time. Changing them means retraining | Yes: longer horizon / bigger images mean more work per step |
+| Runtime knobs (the experiment) | K, T_a, S | Any chunk, no retraining | K and S do. **T_a does not change L, only the deadline** (T_a × dt) |
+| Engine | PyTorch / TensorRT FP16 | Per deployment | Yes, possibly several times |
+
+Rule of thumb from the Mac smoke test: L ≈ encoder (~7 ms) + K × (one denoising step, ~33 ms on the Mac).
+The denoising steps dominate. Per-step time depends on S, horizon and engine. A configuration is
+feasible when L (p99) + sigma ≤ T_a × dt.
+
 The measured P_chunk (duty runs, P1.7) is the ground truth. The formula assumes power drops to P_idle
 instantly after each inference. Measuring it tells us whether that holds.
 
@@ -86,7 +128,7 @@ Change any of these only by team agreement, and record the change in §11.
 | Cameras | `front` (overhead webcam, TheRobotStudio overhead mount) and `wrist` (32×32 UVC module), 640×480, 30 fps, `fourcc: MJPG` |
 | Task | Peg insertion, ~1 mm clearance. Fixed robot start pose. Peg varies inside a 10×10 cm taped area, ±15°. Pegboard clamped |
 | Demos | 50–60, one operator, one session, 3×3 grid × ~5–6 demos per spot |
-| Policy | Diffusion Policy, DDIM, horizon 64, n_obs_steps 2, n_action_steps 16, resize 240×320, crop_ratio 0.9 |
+| Policy | Diffusion Policy, DDIM, horizon 64, n_obs_steps 2, n_action_steps 16, resize 240×320, crop_ratio 0.9. A horizon-32 twin is trained in parallel as a stall hedge (G1a) |
 | Fallback | ACT, chunk_size 100, n_action_steps 16 |
 | Engines | PyTorch (guaranteed), TensorRT FP16 (attempted; dropped for P1 if not working by Fri Oct 16) |
 | Execution | Asynchronous. Next inference runs while the chunk executes. New chunk starts at index d, hard switch (crossfade only if jerks hurt) |
@@ -146,7 +188,7 @@ Run the full grid on PyTorch first, then TensorRT if ready.
 | Day | Robot / data | Jetson | Policy |
 |---|---|---|---|
 | Mon 10/12 | P1.0 accounts, order parts | — | — |
-| Tue 10/13 | P1.1 fixture, 1 mm check; P1.2 demos (one session) | P1.4 bring-up; P1.5 export | P1.3 smoke run, then full training |
+| Tue 10/13 | P1.1 fixture, 1 mm check; P1.2 demos (one session) | P1.4 bring-up, **G1a quick check before training launches**; P1.5 export | P1.3 smoke run, then full training (horizon 64 **and** 32 in parallel) |
 | Wed 10/14 | Eval sheet, servo logging script | P1.6 latency grid, **Gate G1**; P1.7 tegrastats runs; P1.8 tau_sw | Monitor training |
 | Thu 10/15 | P1.9 wire INA260s | P1.10 runtime | Checkpoint selection |
 | Fri 10/16 | P1.11 first rollouts | P1.7 + P1.8 with INA260, **Gate G2** | TensorRT engines from the real checkpoint, **Gate G4** |
@@ -227,11 +269,17 @@ already runs there (same drivers as the trials, and exposure can be locked with 
     --job.target=<gpu flavor>
   ```
   (drop_n_last_frames = horizon − n_action_steps − n_obs_steps + 1 = 47)
+- [ ] Full DP run, **horizon-32 twin**, launched at the same time: same command with
+  `--policy.horizon=32 --policy.drop_n_last_frames=15 --policy.repo_id=<hf_org>/dp_peg_h32_v1`.
+  This is the stall hedge: if G1a shows horizon 64 is too slow, the replacement is already trained
+  instead of costing a day. If the G1a quick check (P1.4) already came back clean, it doubles as the
+  horizon 32-vs-64 comparison
+- [ ] Before launching: read the G1a quick-check result from P1.4. If even horizon 32 at K = 16 stalls
+  at MAXN SUPER, raise it with the team before spending GPU hours (options: K = 8 default, T_a = 32)
 - [ ] Full ACT run in parallel: `--policy.type=act --policy.n_action_steps=16`, rest default
 - [ ] Pick checkpoints by error on the held-out episodes (W&B); note the step counts
-- [ ] Optional: horizon 32 vs 64 comparison if compute allows
 
-**Done when:** a selected DP checkpoint and ACT checkpoint are on the Hub.
+**Done when:** selected DP checkpoints (horizon 64 and 32) and an ACT checkpoint are on the Hub.
 
 ### P1.4 Jetson bring-up — `TODO`
 **Purpose:** a known, controlled measurement platform.
@@ -247,6 +295,13 @@ already runs there (same drivers as the trials, and exposure can be locked with 
 - [ ] Fan at a fixed speed for all measurements (document how)
 - [ ] PyTorch path (limit to half a day per option): (a) Python 3.12 env (container or uv) + Jetson PyTorch wheel + LeRobot; (b) otherwise copy LeRobot's diffusion/ACT model code into a Python 3.10 env with Jetson PyTorch
 - [ ] `bench/chunk_bench.py --device cuda --tag smoke --ks 4 --ta 16 --busy-s 5 --duty-s 5 --idle-s 5` runs and shows tegrastats power
+- [ ] **G1a quick check (before training launches, ~2 min):** at MAXN SUPER with GPU clocks maxed
+  (`sudo jetson_clocks`):
+  ```bash
+  python bench/chunk_bench.py --device cuda --tag MAXNSUPER_gpumax_g1a --ks 8 16 --ta 16 --horizon 64
+  python bench/chunk_bench.py --device cuda --tag MAXNSUPER_gpumax_g1a --ks 8 16 --ta 16 --horizon 32
+  ```
+  Post the K = 16 p99 latencies for both horizons to the team. Rule in §7 (G1a)
 - [ ] Optional: LeRobot recording works on the Jetson (enables recording demos there)
 
 **Done when:** the smoke run prints latency and power on the Jetson.
@@ -261,6 +316,48 @@ already runs there (same drivers as the trials, and exposure can be locked with 
 - [ ] Rebuild engines from the real checkpoint once P1.3 finishes
 
 **Done when:** the equivalence check passes and the engines run in `bench/`.
+
+### What R2 builds: the hardware profile (P1.6–P1.8 fill it)
+
+Three tables. Together they are stage 1 of the lookup table. In November, stage 2 adds per-phase quality
+columns, and the controller's table is the per-phase minimum over the joined result.
+
+**Table A: one inference** (P1.6). One row per power state × K × engine (× horizon, resize variants).
+
+| S (mode, GPU MHz) | K | engine | L_med (ms) | L_p99 (ms) | P_busy (W) | E_inf = P_busy × L_med (J) | P_idle(S) (W) |
+|---|---|---|---|---|---|---|---|
+
+**Table B: one complete chunk** (P1.7). Table A × T_a. This is the table the allocator minimizes over.
+
+| S | K | T_a | chunk (ms) = T_a × 33.3 | slack (ms) = chunk − L_p99 | feasible = slack ≥ sigma | P_chunk measured (W) | P_chunk formula (W) | E_chunk = P_chunk × chunk (J) |
+|---|---|---|---|---|---|---|---|---|
+
+Within one T_a, the chunk length is fixed, so the lowest P_chunk is also the lowest E_chunk. Across
+T_a values, compare P_chunk: the arm moves at a fixed control rate, so task time doesn't depend on the
+configuration, and energy over a phase = P_chunk × phase duration.
+
+**Table C: switching** (P1.8).
+
+| from → to | type (mode / clock) | t_return (ms) | t_clock_at_target (ms) | t_latency_stable (ms) | p95 (ms) | reboot? | in-flight inference slowdown (ms) |
+|---|---|---|---|---|---|---|---|
+
+**What we read off these tables for P1**
+
+1. **Feasibility map:** for each (K, T_a), which power states don't stall. Where the stall boundary
+   falls answers G1a and G1b.
+2. **Best power state per (K, T_a):** among the feasible states, which has the lowest P_chunk. If the
+   answer *changes* across the (K, T_a) grid, that's the hardware half of H1's coupling, measured before
+   any controller exists. (The proposal's H1 promises exactly this map.)
+3. **DVFS vs race-to-idle (G2):** for a fixed (K, T_a), plot P_chunk against power state. If it falls as
+   the state gets slower, DVFS wins. If it's lowest at max clocks, race-to-idle wins.
+4. **Formula vs measurement:** if the measured P_chunk is well above the formula, power doesn't drop to
+   idle instantly after inference. The allocator then has to use the measured value.
+5. **Switch budget (G3):** compare Table C's times to the slack in Table B. A switch is only allowed in
+   a chunk where L + tau_sw + sigma ≤ chunk duration.
+
+**Size:** 4 modes × ~3 clocks = ~12 power states. The main config (horizon 64, 240×320, PyTorch) gets
+K × T_a in full (~4 min per power state, ~1 h total). The variants (horizon 32, full resolution,
+TensorRT) get latency plus T_a = 16 only.
 
 ### P1.6 Latency grid (R2) — `TODO`
 **Purpose:** L for every (K, S, horizon, resize, engine). It decides whether the knobs interact at all:
@@ -356,7 +453,7 @@ or the arm stalls. A grasp lasts only a handful of chunks.
 
 | Gate | When | Test | Rule |
 |---|---|---|---|
-| G1a: fixed config feasible | Wed | L at MAXN SUPER, max clock, K = 16, horizon 64 vs the 533 ms chunk (T_a = 16) | p99 L must be ≤ ~450 ms. Otherwise pick the first that fits: TensorRT; horizon 32; T_a = 32. Update §3 |
+| G1a: fixed config feasible | **Tue** (quick check, P1.4); confirmed Wed in the full grid | p99 L at MAXN SUPER, max clock, K = 16 vs the 533 ms chunk (T_a = 16) | p99 L must be ≤ ~450 ms (leaves sigma ≈ 80 ms). Otherwise pick the first that fits: horizon 32 (already training); K = 8; T_a = 32; TensorRT once G4 passes. Update §3 |
 | G1b: coupling exists | Wed | L at the lowest mode, K = 16 vs chunk duration (T_a = 8: 267 ms) | If L < ~30% of the chunk duration in every mode → make the workload heavier (full 480×640) before going further |
 | G2: DVFS vs race-to-idle | Fri | Measured P_chunk vs power state (INA260) | If max clocks + idling wins, the hardware knob becomes idle-state management (proposal's fallback). Metric and hypotheses unchanged |
 | G3: switching granularity | Wed/Fri | tau_sw vs chunk spare time | If mode switches exceed one chunk or need a reboot → switch GPU clocks only. Set hysteresis h from tau_sw |
@@ -365,7 +462,15 @@ or the arm stalls. A grasp lasts only a handful of chunks.
 | G6: tegrastats usable | Fri | Fit vs INA260 | Poor fit → INA260 only, drop the transfer-calibration claim |
 
 Early warning (Oct 12): random-weight DP, horizon 64, 2 cams resized to 240×320, on the Mac GPU (MPS):
-K = 4 → 139 ms, K = 16 → 535 ms. That's not the Jetson, but it shows G1a is a real risk. Check it first on Wednesday.
+K = 4 → 139 ms, K = 16 → 535 ms. That's not the Jetson, but it shows G1a is a real risk, so the quick
+check runs Tuesday, before training launches.
+
+Why a stall matters for R1: with async execution the next chunk has to be ready before the current one
+runs out (533 ms at T_a = 16). If not, the arm stops and waits at every chunk boundary. That stop-and-go
+motion never appeared in the smooth demos. Even without a stall, L ≈ 533 ms means every executed action
+is based on an image half a second old (d = 16). In the last millimeters of insertion, the policy is
+reacting to where the peg *was*. Trials could then fail for timing reasons, and the 12/20 rule would
+switch us to ACT for the wrong reason.
 
 ---
 
@@ -376,7 +481,7 @@ K = 4 → 139 ms, K = 16 → 535 ms. That's not the Jetson, but it shows G1a is 
 | 1 mm check fails | Chamfer and repeat. Don't lower the 12/20 bar |
 | PyTorch/LeRobot not running on the Jetson by Thu | Run rollouts with inference on the Mac. Energy results still come from the Jetson benchmark. Say so in the report |
 | TensorRT not ready by Fri | P1 is PyTorch only |
-| Fixed config stalls (G1a) | TensorRT → horizon 32 → T_a = 32, in that order |
+| Fixed config stalls (G1a) | Horizon 32 (already training) → K = 8 → T_a = 32 → TensorRT once G4 passes |
 | L far below the chunk duration everywhere (G1b) | Report it. Heavier workload (full resolution) for the rest of the project |
 | INA260 rig not working by Fri | Report tegrastats numbers marked "uncalibrated" |
 | Mac-vs-Jetson image mismatch | Lock exposure/WB on the Jetson. If that fails, record ~10 Jetson demos and fine-tune briefly |

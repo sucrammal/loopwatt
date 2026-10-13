@@ -9,6 +9,7 @@ and remaining timing slack. It's evaluated on **energy per successful task** (co
 all attempts) for peg insertion on an SO-100 arm driven by a Jetson Orin Nano Super.
 
 - Proposal: [`paper/proposal/`](paper/proposal/) (LaTeX source + compiled PDF)
+- Project in one page: [`docs/overview.md`](docs/overview.md)
 - **Checkpoint 1 (Oct 19) lab manual & task board: [`docs/P1_guide.md`](docs/P1_guide.md)**
 
 ## Layout
