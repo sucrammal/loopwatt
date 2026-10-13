@@ -1,0 +1,25 @@
+# data and models live on the Hugging Face Hub
+data/
+outputs/
+*.onnx
+*.engine
+*.plan
+results/raw/
+!results/raw/.gitkeep
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# latex build files
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.bbl
+*.blg
+
+.DS_Store

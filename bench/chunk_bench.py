@@ -1,0 +1,224 @@
+"""P1 latency grid + complete-chunk power for Diffusion Policy (PyTorch engine). See docs/P1_guide.md (P1.6, P1.7).
+
+Runs a Diffusion Policy with RANDOM weights. Latency and power depend on the architecture and input
+shapes, not on the weights, so this runs before any policy is trained. Shapes must match the frozen P1
+config (2 cameras at 640x480, resized in-model, horizon 64, 2 observation steps).
+
+This script does NOT change the power state. Set the nvpmodel mode / GPU clock first (P1.6), then pass
+a --tag describing it. One invocation = one power state.
+
+Per K it records:
+  busy  - back-to-back inferences: latency L (median, p99) and average power P_busy
+  duty  - per T_a: infer, then sleep until the chunk would end (T_a * dt). Measured average power over
+          complete chunks, including the idle tail and however long the GPU takes to drop to idle.
+Plus one idle window (nothing running) for P_idle.
+
+Power comes from tegrastats (VDD_IN by default). Without tegrastats (e.g. on a Mac), power columns are
+empty and only latency is recorded, which is enough to test the harness.
+
+Example (Jetson):
+  python bench/chunk_bench.py --device cuda --tag 15W_gpu612 --ks 4 8 16 --ta 8 16 32
+"""
+
+import argparse
+import csv
+import re
+import shutil
+import statistics
+import subprocess
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import torch
+
+from lerobot.configs.types import FeatureType, PolicyFeature
+from lerobot.policies.diffusion.configuration_diffusion import DiffusionConfig
+from lerobot.policies.diffusion.modeling_diffusion import DiffusionPolicy
+
+RAIL_RE = re.compile(r"(\w+) (\d+)mW/(\d+)mW")
+GPU_TEMP_RE = re.compile(r"(?i)gpu@(-?[\d.]+)C")
+N_OBS_STEPS = 2
+
+
+class Tegrastats:
+    """Samples tegrastats in a background thread. Each sample is (t, {rail: mW}, gpu_temp_c)."""
+
+    def __init__(self, interval_ms: int = 20):
+        self.available = shutil.which("tegrastats") is not None
+        self.interval_ms = interval_ms
+        self.samples: list[tuple[float, dict[str, int], float | None]] = []
+        self._proc = None
+
+    def start(self):
+        if not self.available:
+            return
+        self._proc = subprocess.Popen(
+            ["tegrastats", "--interval", str(self.interval_ms)], stdout=subprocess.PIPE, text=True
+        )
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        for line in self._proc.stdout:
+            rails = {name: int(cur) for name, cur, _avg in RAIL_RE.findall(line)}
+            temp = GPU_TEMP_RE.search(line)
+            if rails:
+                self.samples.append((time.perf_counter(), rails, float(temp.group(1)) if temp else None))
+
+    def stop(self):
+        if self._proc:
+            self._proc.terminate()
+            self._proc.wait()
+
+    def mean_mw(self, t0: float, t1: float, rail: str) -> float | None:
+        vals = [r[rail] for t, r, _ in self.samples if t0 <= t <= t1 and rail in r]
+        return round(statistics.fmean(vals), 1) if vals else None
+
+    def mean_temp(self, t0: float, t1: float) -> float | None:
+        vals = [c for t, _, c in self.samples if t0 <= t <= t1 and c is not None]
+        return round(statistics.fmean(vals), 1) if vals else None
+
+
+def build_policy(args, k: int) -> DiffusionPolicy:
+    h, w = args.cam_hw
+    input_features = {"observation.state": PolicyFeature(FeatureType.STATE, (6,))}
+    for name in ("front", "wrist")[: args.cams]:
+        input_features[f"observation.images.{name}"] = PolicyFeature(FeatureType.VISUAL, (3, h, w))
+    cfg = DiffusionConfig(
+        input_features=input_features,
+        output_features={"action": PolicyFeature(FeatureType.ACTION, (6,))},
+        n_obs_steps=N_OBS_STEPS,
+        horizon=args.horizon,
+        n_action_steps=16,
+        drop_n_last_frames=args.horizon - 16 - N_OBS_STEPS + 1,
+        resize_shape=tuple(args.resize) if args.resize else None,
+        crop_ratio=args.crop_ratio,
+        noise_scheduler_type="DDIM",
+        num_inference_steps=k,
+        pretrained_backbone_weights=None,
+        device=args.device,
+    )
+    return DiffusionPolicy(cfg).to(args.device).eval()
+
+
+def make_batch(args) -> dict[str, torch.Tensor]:
+    h, w = args.cam_hw
+    batch = {"observation.state": torch.randn(1, N_OBS_STEPS, 6, device=args.device)}
+    for name in ("front", "wrist")[: args.cams]:
+        batch[f"observation.images.{name}"] = torch.rand(1, N_OBS_STEPS, 3, h, w, device=args.device)
+    return batch
+
+
+def sync(device: str):
+    if device == "cuda":
+        torch.cuda.synchronize()
+    elif device == "mps":
+        torch.mps.synchronize()
+
+
+def one_chunk(policy, batch, device) -> float:
+    t0 = time.perf_counter()
+    policy.predict_action_chunk(batch)
+    sync(device)
+    return time.perf_counter() - t0
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--device", default="cuda")
+    p.add_argument("--tag", required=True, help="power state label, e.g. 15W_gpu612 or MAXNSUPER_gpumax")
+    p.add_argument("--ks", type=int, nargs="+", default=[4, 8, 16])
+    p.add_argument("--ta", type=int, nargs="+", default=[8, 16, 32], help="execution horizons for duty runs")
+    p.add_argument("--fps", type=float, default=30.0, help="control rate; dt = 1/fps")
+    p.add_argument("--cams", type=int, default=2)
+    p.add_argument("--cam-hw", type=int, nargs=2, default=[480, 640], help="camera frame size fed to the policy")
+    p.add_argument("--resize", type=int, nargs=2, default=[240, 320], help="in-model resize; pass 0 0 for none")
+    p.add_argument("--crop-ratio", type=float, default=0.9)
+    p.add_argument("--horizon", type=int, default=64)
+    p.add_argument("--rail", default="VDD_IN", help="tegrastats rail to average")
+    p.add_argument("--warmup", type=int, default=10)
+    p.add_argument("--busy-s", type=float, default=20.0)
+    p.add_argument("--duty-s", type=float, default=20.0)
+    p.add_argument("--idle-s", type=float, default=10.0)
+    p.add_argument("--out", default="results/chunk_bench.csv")
+    args = p.parse_args()
+    if args.resize == [0, 0]:
+        args.resize = None
+
+    dt = 1.0 / args.fps
+    ts = Tegrastats()
+    ts.start()
+    batch = make_batch(args)
+    run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+    common = dict(run_id=run_id, tag=args.tag, engine="pytorch", device=args.device, horizon=args.horizon,
+                  cams=args.cams, cam_hw="x".join(map(str, args.cam_hw)),
+                  resize="x".join(map(str, args.resize)) if args.resize else "none",
+                  power_source=f"tegrastats:{args.rail}" if ts.available else "none")
+    rows = []
+
+    time.sleep(2.0)
+    t0 = time.perf_counter()
+    time.sleep(args.idle_s)
+    t1 = time.perf_counter()
+    p_idle = ts.mean_mw(t0, t1, args.rail)
+    rows.append(dict(common, k="", ta="", run="idle", p_mw=p_idle, temp_c=ts.mean_temp(t0, t1)))
+
+    for k in args.ks:
+        policy = build_policy(args, k)
+        for _ in range(args.warmup):
+            one_chunk(policy, batch, args.device)
+
+        lats = []
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < args.busy_s:
+            lats.append(one_chunk(policy, batch, args.device))
+        t1 = time.perf_counter()
+        lat = statistics.median(lats)
+        p99 = sorted(lats)[int(0.99 * (len(lats) - 1))]
+        p_busy = ts.mean_mw(t0, t1, args.rail)
+        rows.append(dict(common, k=k, ta="", run="busy", lat_med_ms=round(lat * 1e3, 2),
+                         lat_p99_ms=round(p99 * 1e3, 2), p_mw=p_busy, n=len(lats), temp_c=ts.mean_temp(t0, t1)))
+        print(f"[{args.tag}] K={k:2d} busy: L={lat*1e3:7.1f} ms (p99 {p99*1e3:.1f})  P={p_busy} mW")
+
+        for ta in args.ta:
+            if ta + N_OBS_STEPS - 1 > args.horizon:
+                print(f"[{args.tag}] skip T_a={ta}: exceeds horizon {args.horizon}")
+                continue
+            period = ta * dt
+            stalls = n = 0
+            t0 = time.perf_counter()
+            while time.perf_counter() - t0 < args.duty_s:
+                start = time.perf_counter()
+                if one_chunk(policy, batch, args.device) > period:
+                    stalls += 1
+                rest = period - (time.perf_counter() - start)
+                if rest > 0:
+                    time.sleep(rest)
+                n += 1
+            t1 = time.perf_counter()
+            p_duty = ts.mean_mw(t0, t1, args.rail)
+            rows.append(dict(common, k=k, ta=ta, run="duty", lat_med_ms=round(lat * 1e3, 2),
+                             lat_p99_ms=round(p99 * 1e3, 2), p_mw=p_duty, n=n, stalls=stalls,
+                             temp_c=ts.mean_temp(t0, t1)))
+            print(f"[{args.tag}] K={k:2d} T_a={ta:2d} ({period*1e3:.0f} ms): P_chunk={p_duty} mW  stalls={stalls}/{n}")
+        del policy
+        if args.device == "cuda":
+            torch.cuda.empty_cache()
+
+    ts.stop()
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fields = ["run_id", "tag", "engine", "device", "horizon", "cams", "cam_hw", "resize", "k", "ta", "run",
+              "lat_med_ms", "lat_p99_ms", "p_mw", "n", "stalls", "temp_c", "power_source"]
+    new = not out.exists()
+    with out.open("a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        if new:
+            w.writeheader()
+        w.writerows(rows)
+    print(f"appended {len(rows)} rows to {out}")
+
+
+if __name__ == "__main__":
+    main()
