@@ -21,7 +21,7 @@
 \title{LoopWatt: Phase-Aware Joint Selection of Inference Budget and Power State for Edge Robot Policies}
 \author{\IEEEauthorblockN{Shawn Kathuria (shk2199), Mikul Saravanan (ms6858), Shiyao Lam (sml2286)}
 \IEEEauthorblockA{COMS 6998: AI-Native Computing $\mid$ Fall 2026\\
-Project Proposal $\mid$ Due October 5, 2026, 11:59 PM ET}}
+Project Proposal $\mid$ Submitted October 5, 2026; revised October 13, 2026}}
 
 \begin{document}
 \maketitle
@@ -47,7 +47,9 @@ budgets bind, and to vanish when latency is far below $T_a\Delta t$.
 inference budget and the edge board's hardware power state, based on the current task phase and the
 remaining timing slack, achieve lower total energy per successful task, counting both compute and
 actuator energy across all attempts, than the best static configuration and than algorithm-only and
-hardware-only adaptive baselines tuned independently, without a meaningful loss in task success?
+hardware-only adaptive baselines tuned independently, without a meaningful loss in task success? And
+does the optimal configuration shift between edge devices of different compute capability, such that a
+table built on one device must be re-profiled, but not re-learned, on another?
 
 \section{Related Work}
 \textbf{Algorithm-side adaptation.} VADF~\cite{yu2026vadf} segments a task from visual input into
@@ -76,12 +78,17 @@ rather than learned policies.
 
 \textbf{Positioning.} No prior work jointly selects the algorithmic budget and the hardware power
 state on an edge SoC to minimize energy per successful manipulation task with actuator energy
-included, or shows how the optimal pair shifts across task phases.
+included, or shows how the optimal pair shifts across task phases and across devices.
 
 \section{Proposed Approach}
 \textbf{System.} A Diffusion Policy~\cite{chi2023diffusion} trained on our own teleoperated
-demonstrations runs on an NVIDIA Jetson Orin Nano Super (power modes 7\,W, 15\,W, 25\,W, and uncapped
-\texttt{MAXN SUPER}) driving an SO-100 arm.
+demonstrations drives an SO-100 arm from one of two edge boards that bracket the design space: an
+NVIDIA Jetson AGX Orin (power modes from 15\,W to uncapped \texttt{MAXN}) and a Jetson Orin Nano Super
+(7\,W, 15\,W, 25\,W, and uncapped \texttt{MAXN SUPER}). We expect the AGX Orin to risk having latency far
+below the chunk duration, where the coupling vanishes, and the Orin Nano Super to risk missing deadlines
+in its low modes; studying both locates where the joint choice matters. Both boards run the \emph{same}
+trained policy (horizon 64 at 30\,Hz, two cameras, DDIM sampling), in PyTorch and as a TensorRT FP16
+engine, so cross-device differences come from hardware alone.
 Once per action chunk, a runtime controller $\pi_{\text{sys}}(\phi_t, \mathcal{S}_{\text{lack}})$
 reads two signals and looks up a configuration $c=(K, T_a, S)$, with $K \in \{4, 8, 16\}$ DDIM steps
 and $S$ the power mode and GPU clock. The \emph{phase} $\phi_t$ (approach, grasp, transport, peg
@@ -97,7 +104,7 @@ waits; if $\mathcal{S}_{\text{lack}} > 0$ the extra speed sits unused while stil
 
 \textbf{Offline replay characterization.} Sweeping every configuration on the arm would take on
 the order of a thousand trials. Instead, recorded camera frames and joint states are replayed
-through the inference engine on the Jetson with the arm unplugged, so every configuration sees an
+through the inference engine on each board with the arm unplugged, so every configuration sees an
 identical input stream. For each configuration and phase we measure latency $L(K,S)$, energy per
 inference $E_{\text{inf}}(K,S)$, idle power $P_{\text{idle}}(S)$, and two quality proxies: denoising
 fidelity $e^{\text{den}}_{\phi}(K)$, the deviation from the $K{=}16$ actions on the same input, and
@@ -126,7 +133,8 @@ next chunk.
 
 \textbf{Week-1 gate.} The design assumes lower power states reduce energy per action chunk,
 counting both the inference and the idle tail while the chunk executes. This is plausible but
-unmeasured for our policy on our board, and energy can be non-monotonic in clock frequency.
+unmeasured for our policy on our boards, and energy can be non-monotonic in clock frequency. The
+answer may differ between the two boards, so the gate is run on each.
 Our first result is therefore energy per chunk across modes and clocks, along with switch
 latency $\tau_{\text{sw}}$ for both full \texttt{nvpmodel}
 mode changes and direct GPU clock changes; if mode changes are slow, the controller switches clocks
@@ -141,43 +149,54 @@ ACT~\cite{zhao2023act} succeeded~\cite{singh2026bimanual}; if Diffusion Policy s
 \textbf{Workloads.} Block peg insertion on the SO-100 is the core task: its phases demand very
 different precision (approach and transport are routine; grasp and peg mating are critical). We
 collect 50 teleoperated demonstrations, which serve both for training and as the replay stream.
-Once the core is reliable, we extend to a held-out task (drawer opening), a second policy, and a
-second board. Because the table factors into a hardware profile ($L$, $E_{\text{inf}}$,
-$P_{\text{idle}}$, re-measured by replay with no robot time) and a policy quality profile
-(re-measured from demonstrations), we test transfer with limited recalibration and report
-calibration cost against the energy gap to a fully calibrated table.
+The second board is part of the core study. Because the table factors into a hardware profile ($L$,
+$E_{\text{inf}}$, $P_{\text{idle}}$, $\tau_{\text{sw}}$, re-measured by replay with no robot time) and a
+policy quality profile (indexed by $K$ and the delay $d$ in control steps, so it does not depend on
+the board), moving to the second board needs only re-profiling. We test this transfer and report
+calibration cost against the energy gap to a fully calibrated table. The AGX Orin is the primary board
+through Checkpoint~1; the board whose deadline boundary falls inside the knob range becomes the primary
+board for the full comparison. Once the core is reliable, we extend to a held-out task (drawer opening)
+and a second policy.
 
 \textbf{Metric.} Energy per successful task, with compute and servo energy summed over all
 attempts, including failures:
 $E_{\text{succ}} = \sum_{i} \int_0^{T_i} (P_{\text{SoC}} + P_{\text{servo}})\,dt \,/\, N_{\text{success}}$.
-Jetson power comes from \texttt{tegrastats} calibrated against an external DC meter; servo power
-from an INA219 on the servo supply, cross-checked against servo current feedback. We also report
+Board and servo power come from INA260 sensors (integrated shunt, 15\,A range) inline on each
+board's DC input and on the servo supply, sampled at about 1\,kHz by a separate microcontroller so
+logging does not load the board under test; a GPIO line toggled at each inference aligns the trace with
+inference boundaries. \texttt{tegrastats} is calibrated against the INA260 per power mode, which tests
+whether on-board sensing suffices for cheap re-profiling. Servo current feedback provides a cross-check. We also report
 success rate, completion time, stalls, and switch overhead.
 
 \textbf{Baselines.} (0) best static configuration, shortlisted from the full replay grid and
 selected by closed-loop calibration on the arm; (1) Static-Max: the fastest power mode
-(\texttt{MAXN SUPER}) with clocks pinned at maximum, $K{=}16$, and $T_a$ fixed at the policy's
-training horizon; (2) hardware-only: a phase- and slack-aware power-state controller at a fixed
+(\texttt{MAXN} / \texttt{MAXN SUPER}) with clocks pinned at maximum, $K{=}16$, and $T_a$ fixed at the
+policy's training execution horizon ($T_a{=}16$); (2) hardware-only: a phase- and slack-aware power-state controller at a fixed
 budget; (3) algorithm-only: phase-adaptive $K$ and $T_a$ at a fixed power state; (4) decoupled
 (best hardware-only and best algorithm-only settings tuned independently), which directly tests
 the joint claim; and (5) LoopWatt. Baselines 2--4 receive the same runtime signals and replay
-tuning budget as LoopWatt. Calibration episodes are disjoint from evaluation episodes.
+tuning budget as LoopWatt. Calibration episodes are disjoint from evaluation episodes. The full set of
+baselines runs on the primary board; the second board runs baselines 0, 4, and 5.
 
 \textbf{Hypotheses.} (H1) The energy-optimal power state changes with $K$ and $T_a$, and the optimal
-$(K, T_a, S)$ differs across phases, so independent tuning misses savings. We map the best
+$(K, T_a, S)$ differs across phases and across the two boards, so independent tuning misses savings. We map the best
 power state over the $(K, T_a)$ grid for each phase, and report the per-phase decoupling gap
 $E_{\text{decoupled}} - E_{\text{joint}}$, labeled by which constraint binds (deadline,
 staleness, or neither), to show where the savings come from. (H2) LoopWatt has lower $E_{\text{succ}}$ than baselines
 0 and 4, falsified if the 95\% bootstrap interval on the difference includes zero. (H3) Its success
 rate is within a margin $\delta$ of Static-Max, with $\delta$ fixed from pilot data by Nov~23. (H4)
 A meaningful share of savings comes from fewer or shorter attempts, so SoC-only accounting misranks
-configurations. Ablations: phase vs.\ slack vs.\ joint signals; SoC-only vs.\ total energy; replay vs.\
-physical rankings.
+configurations. (H5) A table moved to the second board by re-profiling only its hardware (replay,
+no robot time) reaches an $E_{\text{succ}}$ within a margin of a table fully calibrated on that board,
+and the cross-device table (built on one board, used unchanged on the other) is measurably worse.
+Ablations: phase vs.\ slack vs.\ joint signals; SoC-only vs.\ total energy; replay vs.\ physical
+rankings; PyTorch vs.\ TensorRT engine.
 
 \textbf{Budget.} Replay needs no robot time. Physical trials: about 220 episodes (4--5 hours)
-for static calibration, proxy validation, and the final comparison (6 configurations $\times$
-20 trials on peg insertion); extension tasks are budgeted separately. Training: about 120 H100
-GPU-hours.
+on the primary board for static calibration, proxy validation, and the final comparison
+(6 configurations $\times$ 20 trials on peg insertion), plus about 80 on the second board (3
+configurations $\times$ 20 trials plus static calibration); extension tasks are budgeted separately.
+Training: about 120 rented H100-class GPU-hours; one policy serves both boards.
 
 \section{Timeline and Team Responsibilities}
 \begin{center}
@@ -185,10 +204,10 @@ GPU-hours.
 \toprule
 \textbf{Date} & \textbf{Planned work and deliverables} \\
 \midrule
-Oct 19 & Stable policy on peg insertion at one fixed configuration; latency and energy over complete action chunks across modes and clocks; switching overhead; runnable repo. \\
-Nov 2 & Full replay characterization and first lookup table; end-to-end loop on the arm; pilot figure of per-phase optima. \\
-Nov 23 & Proxy validation done; freeze the task, table, baselines, trial counts, and $\delta$. \\
-Dec 7 & Physical head-to-head results, ablations, and failure cases. \\
+Oct 19 & On the AGX Orin: stable policy on peg insertion at one fixed configuration; latency and energy over complete action chunks across modes and clocks; switching overhead; runnable repo. Orin Nano Super latency grid if the board is in hand. \\
+Nov 2 & Full replay characterization and first lookup table on the primary board; end-to-end loop on the arm; pilot figure of per-phase optima; second-board hardware profile and smoke-test trials. \\
+Nov 23 & Proxy validation done; choose the primary board; freeze the task, tables for both boards, baselines, trial counts, and $\delta$. \\
+Dec 7 & Physical head-to-head results on both boards, transfer (H5), ablations, and failure cases. \\
 Dec 18 & Final paper, artifact, and figure-generation scripts. \\
 \bottomrule
 \end{tabularx}
@@ -198,7 +217,7 @@ Dec 18 & Final paper, artifact, and figure-generation scripts. \\
 
 \textbf{Team roles.} Mikul Saravanan (policy and modeling): policy training, quality proxies,
 lookup table, ablations, and statistics. Shawn Kathuria (embedded systems): Jetson power and clock
-control, replay harness, power measurement, and the week-1 gate. Shiyao Lam (robot evaluation):
+control on both boards, replay harness, power measurement, and the week-1 gate. Shiyao Lam (robot evaluation):
 arm, teleoperation data, phase detector, task suite, and physical trials.
 
 \bibliographystyle{IEEEtran}
