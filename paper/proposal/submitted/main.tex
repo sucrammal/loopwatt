@@ -1,0 +1,207 @@
+% COMS 6998, Fall 2026 -- Project Proposal
+% Adapted from the official ISCA 2026 IEEE template.
+% Overleaf: upload the ZIP, select main.tex, and use pdfLaTeX.
+% Local: latexmk -pdf main.tex
+
+\documentclass[conference,10pt,letterpaper]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{flushend}
+\usepackage[hyphens]{url}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\field}[1]{\textit{[#1]}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\title{LoopWatt: Phase-Aware Joint Selection of Inference Budget and Power State for Edge Robot Policies}
+\author{\IEEEauthorblockN{Shawn Kathuria (shk2199), Mikul Saravanan (ms6858), Shiyao Lam (sml2286)}
+\IEEEauthorblockA{COMS 6998: AI-Native Computing $\mid$ Fall 2026\\
+Project Proposal $\mid$ Due October 5, 2026, 11:59 PM ET}}
+
+\begin{document}
+\maketitle
+\thispagestyle{plain}
+\pagestyle{plain}
+
+\noindent\textbf{Track / topic:} A: Computing for AI; Module 2 (Physical AI), LoopWatt brief.
+
+\section{Problem and Motivation}
+\textbf{Problem.} A robot arm running a learned controller on an edge board repeats one loop:
+infer, execute, repeat. Energy work on such systems usually reports joules per inference, but
+for a robot that is the wrong unit: a cheap inference that drops the block costs a whole retry,
+and the arm's servos draw power for every second the task takes.
+
+\textbf{Motivation.} Two knobs set the compute cost of this loop: the policy's inference budget
+(denoising steps $K$ and execution horizon $T_a$) and the board's hardware power state
+(\texttt{nvpmodel} mode and GPU clock). They are coupled: the power state sets inference latency, which bounds how short $T_a$ can be
+and how stale executed actions are, and $T_a$ sets how much of the time the GPU is busy. We
+expect the coupling to matter most in critical phases, where the deadline and staleness
+budgets bind, and to vanish when latency is far below $T_a\Delta t$.
+
+\textbf{Research question.} Can a runtime controller that jointly selects a manipulation policy's
+inference budget and the edge board's hardware power state, based on the current task phase and the
+remaining timing slack, achieve lower total energy per successful task, counting both compute and
+actuator energy across all attempts, than the best static configuration and than algorithm-only and
+hardware-only adaptive baselines tuned independently, without a meaningful loss in task success?
+
+\section{Related Work}
+\textbf{Algorithm-side adaptation.} VADF~\cite{yu2026vadf} segments a task from visual input into
+simple and complex subtasks, giving simple ones fewer denoising steps and longer execution, and
+complex ones the reverse; it is the closest prior work on our algorithm side, but is purely
+algorithmic, with fixed hardware and no energy measurement. D3P~\cite{yu2025d3p} allocates
+denoising steps with a reinforcement learning adaptor; hardware
+is fixed, results are reported as speedup rather than energy, and the adaptor requires RL training.
+DaDu-Corki~\cite{huang2024corki} predicts future trajectories instead of single-step actions to
+reduce how often the model is queried, with an adaptive variant that varies trajectory length;
+inference runs on a server-class GPU rather than an edge SoC, the power state is not a runtime
+knob, and its savings come from querying less often rather than from DVFS.
+
+\textbf{Timing and edge deployment.} Real-Time Chunking~\cite{black2025rtc} formalizes inference
+delay in controller steps and the constraint linking delay, execution horizon, and chunk length
+under asynchronous execution; we adopt its timing model, which does not consider power states or
+energy. Singh et al.~\cite{singh2026bimanual} deploy ACT on an Orin Nano Super with SO-101 arms and
+find that whether quantization is needed depends on how the action chunk is executed, one slice of
+the coupling we study, but with a single power mode and no energy measurement.
+
+\textbf{Hardware-side energy.} Marasini and Zhou~\cite{marasini2026dvfs} calibrate DVFS with a dwell
+guard to eliminate thermal throttling on a passively cooled edge device, but for a static workload,
+with no algorithmic knob or task outcomes. An et al.~\cite{an2016cps} model how a control task's
+delay changes the next iteration's workload in cyber-physical systems, for classical control
+rather than learned policies.
+
+\textbf{Positioning.} No prior work jointly selects the algorithmic budget and the hardware power
+state on an edge SoC to minimize energy per successful manipulation task with actuator energy
+included, or shows how the optimal pair shifts across task phases.
+
+\section{Proposed Approach}
+\textbf{System.} A Diffusion Policy~\cite{chi2023diffusion} trained on our own teleoperated
+demonstrations runs on an NVIDIA Jetson Orin Nano Super (power modes 7\,W, 15\,W, 25\,W, and uncapped
+\texttt{MAXN SUPER}) driving an SO-100 arm.
+Once per action chunk, a runtime controller $\pi_{\text{sys}}(\phi_t, \mathcal{S}_{\text{lack}})$
+reads two signals and looks up a configuration $c=(K, T_a, S)$, with $K \in \{4, 8, 16\}$ DDIM steps
+and $S$ the power mode and GPU clock. The \emph{phase} $\phi_t$ (approach, grasp, transport, peg
+mating) comes from a rule-based detector with no learned model: gripper state, plus end-effector
+speed and height from joint states. The detector is a state machine that only moves forward
+through phases, except for explicit retreats such as a failed grasp returning to approach, which
+prevents chatter at phase boundaries. The \emph{slack}
+$\mathcal{S}_{\text{lack}}(t) = m_t\,\Delta t - L$, where $m_t$ is the number of actions left in the
+chunk, $\Delta t$ the control period, and $L$ the inference latency. The arm executes at a fixed
+control rate, so a faster power state does not speed up motion; it only shortens the wait for the
+next chunk. If $\mathcal{S}_{\text{lack}} < 0$ the arm stalls, and its servos keep drawing power while it
+waits; if $\mathcal{S}_{\text{lack}} > 0$ the extra speed sits unused while still costing power.
+
+\textbf{Offline replay characterization.} Sweeping every configuration on the arm would take on
+the order of a thousand trials. Instead, recorded camera frames and joint states are replayed
+through the inference engine on the Jetson with the arm unplugged, so every configuration sees an
+identical input stream. For each configuration and phase we measure latency $L(K,S)$, energy per
+inference $E_{\text{inf}}(K,S)$, idle power $P_{\text{idle}}(S)$, and two quality proxies: denoising
+fidelity $e^{\text{den}}_{\phi}(K)$, the deviation from the $K{=}16$ actions on the same input, and
+staleness error $e^{\text{stale}}_{\phi}$, the deviation between actions executed from a chunk
+computed $d=\lceil L/\Delta t\rceil$ steps earlier and the demonstrated actions.
+
+\textbf{Allocator rule.} Under asynchronous execution, the average SoC power of a configuration is
+$\bar{P}(c) = \big[E_{\text{inf}} + P_{\text{idle}}\,(T_a\Delta t - L)\big]/(T_a\Delta t)$, and the
+table entry for phase $\phi$ is
+\begin{equation}
+\begin{aligned}
+  c^{*}_{\phi} = \operatorname*{arg\,min}_{c \in \mathcal{C}}\; & \bar{P}(c) \quad \text{s.t.}\\
+  & L + \mathbf{1}[S \neq S_{\text{prev}}]\,\tau_{\text{sw}} \le T_a\Delta t - \sigma,\\
+  & e^{\text{den}}_{\phi}(K) \le \varepsilon_{\phi},\;\; e^{\text{stale}}_{\phi}(T_a, d) \le \varepsilon_{\phi},
+\end{aligned}
+\end{equation}
+i.e., no stall, denoising fidelity, and staleness,  where $\sigma$ is a safety margin and
+$\varepsilon_{\phi}$ a per-phase error budget, tighter in critical phases. When the deadline holds,
+phase duration is fixed, so minimizing $\bar{P}$ minimizes compute energy; servo energy changes only
+through stalls or failed attempts, which is why those effects are measured in physical trials. At
+runtime, if live slack falls below $\sigma$ (e.g., under thermal throttling), the controller steps
+to the next-faster feasible configuration. Power-state changes require the phase to persist for $h$
+chunks (hysteresis) and are applied only on a chunk where $L + \tau_{\text{sw}} \le T_a\Delta t -
+\sigma$, where $\tau_{\text{sw}}$ is the measured switch cost; otherwise the switch waits for the
+next chunk.
+
+\textbf{Week-1 gate.} The design assumes lower power states reduce energy per action chunk,
+counting both the inference and the idle tail while the chunk executes. This is plausible but
+unmeasured for our policy on our board, and energy can be non-monotonic in clock frequency.
+Our first result is therefore energy per chunk across modes and clocks, along with switch
+latency $\tau_{\text{sw}}$ for both full \texttt{nvpmodel}
+mode changes and direct GPU clock changes; if mode changes are slow, the controller switches clocks
+only. If race-to-idle wins, the hardware knob becomes idle-state management (run each
+inference at full clocks, then park in a low-power state while the chunk executes), and the metric,
+baselines, and hypotheses are unchanged.
+
+\textbf{Fallback policy.} Diffusion Policy has failed on a similar SO-arm setup where
+ACT~\cite{zhao2023act} succeeded~\cite{singh2026bimanual}; if Diffusion Policy succeeds on fewer than 12 of 20 trials at the fixed configuration by Oct 19, we switch to ACT, with $T_a$ as the only algorithmic knob.
+
+\section{Evaluation Plan}
+\textbf{Workloads.} Block peg insertion on the SO-100 is the core task: its phases demand very
+different precision (approach and transport are routine; grasp and peg mating are critical). We
+collect 50 teleoperated demonstrations, which serve both for training and as the replay stream.
+Once the core is reliable, we extend to a held-out task (drawer opening), a second policy, and a
+second board. Because the table factors into a hardware profile ($L$, $E_{\text{inf}}$,
+$P_{\text{idle}}$, re-measured by replay with no robot time) and a policy quality profile
+(re-measured from demonstrations), we test transfer with limited recalibration and report
+calibration cost against the energy gap to a fully calibrated table.
+
+\textbf{Metric.} Energy per successful task, with compute and servo energy summed over all
+attempts, including failures:
+$E_{\text{succ}} = \sum_{i} \int_0^{T_i} (P_{\text{SoC}} + P_{\text{servo}})\,dt \,/\, N_{\text{success}}$.
+Jetson power comes from \texttt{tegrastats} calibrated against an external DC meter; servo power
+from an INA219 on the servo supply, cross-checked against servo current feedback. We also report
+success rate, completion time, stalls, and switch overhead.
+
+\textbf{Baselines.} (0) best static configuration, shortlisted from the full replay grid and
+selected by closed-loop calibration on the arm; (1) Static-Max: the fastest power mode
+(\texttt{MAXN SUPER}) with clocks pinned at maximum, $K{=}16$, and $T_a$ fixed at the policy's
+training horizon; (2) hardware-only: a phase- and slack-aware power-state controller at a fixed
+budget; (3) algorithm-only: phase-adaptive $K$ and $T_a$ at a fixed power state; (4) decoupled
+(best hardware-only and best algorithm-only settings tuned independently), which directly tests
+the joint claim; and (5) LoopWatt. Baselines 2--4 receive the same runtime signals and replay
+tuning budget as LoopWatt. Calibration episodes are disjoint from evaluation episodes.
+
+\textbf{Hypotheses.} (H1) The energy-optimal power state changes with $K$ and $T_a$, and the optimal
+$(K, T_a, S)$ differs across phases, so independent tuning misses savings. We map the best
+power state over the $(K, T_a)$ grid for each phase, and report the per-phase decoupling gap
+$E_{\text{decoupled}} - E_{\text{joint}}$, labeled by which constraint binds (deadline,
+staleness, or neither), to show where the savings come from. (H2) LoopWatt has lower $E_{\text{succ}}$ than baselines
+0 and 4, falsified if the 95\% bootstrap interval on the difference includes zero. (H3) Its success
+rate is within a margin $\delta$ of Static-Max, with $\delta$ fixed from pilot data by Nov~23. (H4)
+A meaningful share of savings comes from fewer or shorter attempts, so SoC-only accounting misranks
+configurations. Ablations: phase vs.\ slack vs.\ joint signals; SoC-only vs.\ total energy; replay vs.\
+physical rankings.
+
+\textbf{Budget.} Replay needs no robot time. Physical trials: about 220 episodes (4--5 hours)
+for static calibration, proxy validation, and the final comparison (6 configurations $\times$
+20 trials on peg insertion); extension tasks are budgeted separately. Training: about 120 H100
+GPU-hours.
+
+\section{Timeline and Team Responsibilities}
+\begin{center}
+\begin{tabularx}{\columnwidth}{@{}P{0.16\columnwidth}Y@{}}
+\toprule
+\textbf{Date} & \textbf{Planned work and deliverables} \\
+\midrule
+Oct 19 & Stable policy on peg insertion at one fixed configuration; latency and energy over complete action chunks across modes and clocks; switching overhead; runnable repo. \\
+Nov 2 & Full replay characterization and first lookup table; end-to-end loop on the arm; pilot figure of per-phase optima. \\
+Nov 23 & Proxy validation done; freeze the task, table, baselines, trial counts, and $\delta$. \\
+Dec 7 & Physical head-to-head results, ablations, and failure cases. \\
+Dec 18 & Final paper, artifact, and figure-generation scripts. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Presentations.} Midterm presentation: Nov~6. Final poster session: Dec~11.
+
+\textbf{Team roles.} Mikul Saravanan (policy and modeling): policy training, quality proxies,
+lookup table, ablations, and statistics. Shawn Kathuria (embedded systems): Jetson power and clock
+control, replay harness, power measurement, and the week-1 gate. Shiyao Lam (robot evaluation):
+arm, teleoperation data, phase detector, task suite, and physical trials.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
