@@ -1,0 +1,9 @@
+P1 camera settings (locked 2026-10-14, makerspace lighting, AGX Orin)
+Apply with robot/camsettings.sh before every recording/trial session (settings reset on replug/reboot).
+
+front (overhead, "USB Camera" 32e6:9221): MJPG 640x480@30, exposure 40 (4 ms), gain 0, WB manual 4500 K, 60 Hz, backlight comp 0
+wrist (Innomaker U20CAM 0c45:6366):        MJPG 640x480@30, exposure 40 (4 ms), gain 0, WB manual 4500 K, 60 Hz, dynamic framerate off
+
+Exposure chosen from a sweep (10-167): 40 gives mean luma ~100 (front) / ~120 (wrist) with no clipping.
+83 and above washes out the yellow plate/peg. Note: 4 ms < one 60 Hz flicker period (8.3 ms); check the
+test recording for brightness flicker/banding. If present, use 83 (one full period) instead.

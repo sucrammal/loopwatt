@@ -38,7 +38,9 @@ from lerobot.policies.diffusion.configuration_diffusion import DiffusionConfig
 from lerobot.policies.diffusion.modeling_diffusion import DiffusionPolicy
 
 RAIL_RE = re.compile(r"(\w+) (\d+)mW/(\d+)mW")
-GPU_TEMP_RE = re.compile(r"(?i)gpu@(-?[\d.]+)C")
+GPU_TEMP_RE = re.compile(r"(?i)\b(?:gpu|tj)@(-?[\d.]+)C")  # AGX often omits gpu@; tj = hottest junction
+# Orin Nano reports VDD_IN (whole board). AGX Orin has no VDD_IN; its module rails are summed instead.
+AGX_MODULE_RAILS = ("VDD_GPU_SOC", "VDD_CPU_CV", "VIN_SYS_5V0")
 N_OBS_STEPS = 2
 
 
@@ -62,6 +64,8 @@ class Tegrastats:
     def _reader(self):
         for line in self._proc.stdout:
             rails = {name: int(cur) for name, cur, _avg in RAIL_RE.findall(line)}
+            if all(r in rails for r in AGX_MODULE_RAILS):
+                rails["AGX_MODULE"] = sum(rails[r] for r in AGX_MODULE_RAILS)
             temp = GPU_TEMP_RE.search(line)
             if rails:
                 self.samples.append((time.perf_counter(), rails, float(temp.group(1)) if temp else None))
@@ -136,7 +140,8 @@ def main():
     p.add_argument("--resize", type=int, nargs=2, default=[240, 320], help="in-model resize; pass 0 0 for none")
     p.add_argument("--crop-ratio", type=float, default=0.9)
     p.add_argument("--horizon", type=int, default=64)
-    p.add_argument("--rail", default="VDD_IN", help="tegrastats rail to average")
+    p.add_argument("--rail", default="auto",
+                   help="tegrastats rail to average; auto = VDD_IN if present, else AGX_MODULE (sum of AGX rails)")
     p.add_argument("--warmup", type=int, default=10)
     p.add_argument("--busy-s", type=float, default=20.0)
     p.add_argument("--duty-s", type=float, default=20.0)
@@ -149,6 +154,9 @@ def main():
     dt = 1.0 / args.fps
     ts = Tegrastats()
     ts.start()
+    if args.rail == "auto" and ts.available:
+        time.sleep(1.0)
+        args.rail = "VDD_IN" if ts.samples and "VDD_IN" in ts.samples[-1][1] else "AGX_MODULE"
     batch = make_batch(args)
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
     common = dict(run_id=run_id, tag=args.tag, engine="pytorch", device=args.device, horizon=args.horizon,

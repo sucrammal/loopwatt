@@ -126,14 +126,14 @@ Change any of these only by team agreement, and record the change in §11.
 | Power states | nvpmodel modes 7 W, 15 W, 25 W, MAXN SUPER (IDs from `nvpmodel -p --verbose`) × 3–4 GPU clocks each |
 | Arm | SO-100 follower + leader (Feetech STS3215, IDs 1–6), existing calibration `my_follower` / `my_leader` |
 | Cameras | `front` (overhead webcam, TheRobotStudio overhead mount) and `wrist` (32×32 UVC module), 640×480, 30 fps, `fourcc: MJPG` |
-| Task | Peg insertion, ~1 mm clearance. Fixed robot start pose. Peg varies inside a 10×10 cm taped area, ±15°. Pegboard clamped |
-| Demos | 50–60, one operator, one session, 3×3 grid × ~5–6 demos per spot |
+| Task | Peg insertion, ~1 mm clearance. Fixed robot start pose. Peg starts anywhere inside a taped area split into a 2×4 grid of tiles (T1–T4 far row, T5–T8 near row, numbered left to right as seen from above with the robot at the bottom), rotated up to ±15°. Pegboard clamped |
+| Demos | 56–64, one operator, one session: 8 tiles × 7–8 demos, peg position varied within each tile |
 | Policy | Diffusion Policy, DDIM, horizon 64, n_obs_steps 2, n_action_steps 16, resize 240×320, crop_ratio 0.9. A horizon-32 twin is trained in parallel as a stall hedge (G1a) |
 | Fallback | ACT, chunk_size 100, n_action_steps 16 |
 | Engines | PyTorch (guaranteed), TensorRT FP16 (attempted; dropped for P1 if not working by Fri Oct 16) |
 | Execution | Asynchronous. Next inference runs while the chunk executes. New chunk starts at index d, hard switch (crossfade only if jerks hurt) |
 | Fixed config (R1) | MAXN SUPER, GPU clock max, K = 16, T_a = 16 (**provisional, see Gate G1**) |
-| Eval | 20 fixed eval positions (not on the demo grid), randomized order, reused all semester. Success = peg seated and released within 45 s |
+| Eval | 20 fixed eval positions, 2–3 per tile (`robot/eval_positions.csv`, tile-relative u/v), fixed randomized order (`robot/eval_order.txt`), reused all semester. Success = peg seated and released within 45 s |
 | Bar | ≥ 12/20 successes for DP, otherwise switch to ACT |
 
 ### Measurement grid (R2)
@@ -216,8 +216,8 @@ Each procedure lists: **Purpose**, **Needs**, **Steps**, **Outputs**, **Done whe
 **Purpose:** a task that's repeatable between Tuesday's demos and Saturday's trials.
 **Needs:** fixture, tape, clamps, both cameras mounted.
 - [ ] Clamp/screw the pegboard down; tape its outline
-- [ ] Tape the 10×10 cm peg area; mark the 3×3 demo grid
-- [ ] Mark 20 eval positions inside the area, **not** on grid spots; number them; record an orientation for each (within ±15°)
+- [ ] Tape the peg area's **outer edge** and put tick marks on the tape at the tile boundaries (2×4 tiles). No marks inside the area: the cameras would see them and the policy could learn them as cues. Record the tile size in the notebook
+- [ ] Eval positions: use `robot/eval_positions.csv` (tile, u, v, rotation). Place with a ruler or a removable paper template; never leave marks inside the area. Mark a reference face on the peg so 0° is unambiguous
 - [ ] Mark the robot start pose (photo + joint readings)
 - [ ] Photograph the full layout from above (commit to `docs/setup/`)
 - [ ] Overhead view: peg area and hole both visible, not blocked by the arm during insertion
@@ -233,7 +233,7 @@ Each procedure lists: **Purpose**, **Needs**, **Steps**, **Outputs**, **Done whe
 **Needs:** P1.1 done, HF login. Record on the Mac by default. Record on the Jetson only if LeRobot
 already runs there (same drivers as the trials, and exposure can be locked with `v4l2-ctl`).
 - [ ] Find camera indices: `lerobot-find-cameras opencv`
-- [ ] If recording on the Mac: save a 10 s reference clip from both cameras of the static scene (arm at the start pose, peg on grid spot 5) to compare against the Jetson later
+- [ ] If recording on the Mac: save a 10 s reference clip from both cameras of the static scene (arm at the start pose, peg in the middle of T6) to compare against the Jetson later
 - [ ] Record (one session, a break every 15–20 episodes):
   ```bash
   lerobot-record \
@@ -248,7 +248,7 @@ already runs there (same drivers as the trials, and exposure can be locked with 
   To add episodes to an existing dataset: `--resume=true --dataset.root=<local path>`, and set
   `--dataset.num_episodes` to the number of **additional** episodes.
 - [ ] Every episode: fixed start pose → grasp → insert → release → return. Same strategy every time
-- [ ] Keep a per-grid-spot tally (aim for even coverage)
+- [ ] Keep a per-tile tally (7–8 per tile; vary the spot within the tile and the rotation every time)
 - [ ] Spot-check 2–3 episodes partway through (`lerobot-dataset-viz`)
 - [ ] Review all episodes after the session; delete failed or sloppy ones
 - [ ] Push to the Hub; record the final episode count and repo id in the notebook
@@ -256,12 +256,13 @@ already runs there (same drivers as the trials, and exposure can be locked with 
 **Done when:** ≥ 50 clean episodes on the Hub.
 
 ### P1.3 Policy training — `TODO`
+**Dataset:** `loopwatt/loopwatt_peg_clean` (private, 65 episodes, 33,887 frames, verified 2026-10-14). Raw recording kept untouched as `loopwatt/loopwatt_peg` (66 episodes); the clean copy drops raw episode 15 (8.8 s idle at the start).
 **Purpose:** the policy for R1.
 **Needs:** the dataset on the Hub, a rented GPU.
 - [ ] Smoke run (~2k steps) on the first ~10 episodes, for DP and ACT: pipeline works end to end, checkpoint loads locally, action shape is (16, 6)
 - [ ] Full DP run (keep 5 episodes out for validation):
   ```bash
-  lerobot-train --dataset.repo_id=<hf_org>/loopwatt_peg --policy.type=diffusion \
+  lerobot-train --dataset.repo_id=loopwatt/loopwatt_peg_clean --policy.type=diffusion \
     --policy.horizon=64 --policy.n_obs_steps=2 --policy.n_action_steps=16 --policy.drop_n_last_frames=47 \
     --policy.noise_scheduler_type=DDIM --policy.num_inference_steps=16 \
     --policy.resize_shape="[240,320]" --policy.crop_ratio=0.9 \
@@ -429,9 +430,9 @@ or the arm stalls. A grasp lasts only a handful of chunks.
 
 ### P1.11 Rollouts and 20-trial evaluation (R1) — `TODO`
 **Purpose:** a stable policy at the fixed config.
-- [ ] Fri: 5 practice rollouts at **grid spots** (not eval positions). Debug camera order, action scaling, chunk-boundary jerks (add a short crossfade if they hurt peg mating)
+- [ ] Fri: 5 practice rollouts at spots that aren't eval positions. Debug camera order, action scaling, chunk-boundary jerks (add a short crossfade if they hurt peg mating)
 - [ ] Sat: warm up at the fixed config for 10 min. Start the INA260 logger and video recording
-- [ ] Generate a randomized order of the 20 eval positions; record it
+- [ ] Use the fixed order in `robot/eval_order.txt`
 - [ ] 20 DP trials. Per trial log: position, success, time to success, stalls, notes, video file
 - [ ] **Gate G5**: < 12/20 → 20 ACT trials at the same positions
 - [ ] If TensorRT is ready: 20 trials with it at the same config

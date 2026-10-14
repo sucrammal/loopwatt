@@ -1,0 +1,476 @@
+
+--- a/configs/video.py	2026-10-14 09:28:18.502004822 -0700
++++ b/configs/video.py	2026-10-14 16:19:07.656579851 -0700
+@@ -20,7 +20,8 @@
+ 
+ import logging
+ from dataclasses import dataclass, field
+-from typing import Any, ClassVar, Self
++from typing import Any, ClassVar
++from typing_extensions import Self
+ 
+ import numpy as np
+ 
+
+--- a/datasets/aggregate.py	2026-10-14 09:28:18.502004822 -0700
++++ b/datasets/aggregate.py	2026-10-14 16:19:57.940888980 -0700
+@@ -19,7 +19,8 @@
+ import logging
+ import shutil
+ from pathlib import Path
+-from typing import Any, NotRequired, TypedDict
++from typing import Any, TypedDict
++from typing_extensions import NotRequired
+ 
+ import datasets
+ import numpy as np
+@@ -53,8 +54,8 @@
+ 
+ logger = logging.getLogger(__name__)
+ 
+-type FeatureDict = dict[str, dict[str, Any]]
+-type ChunkFile = tuple[int, int]
++FeatureDict = dict[str, dict[str, Any]]
++ChunkFile = tuple[int, int]
+ 
+ 
+ class IndexState(TypedDict):
+@@ -73,7 +74,7 @@
+     dst_file_durations: NotRequired[dict[ChunkFile, float]]
+ 
+ 
+-type VideoIndexState = dict[str, VideoIndex]
++VideoIndexState = dict[str, VideoIndex]
+ 
+ 
+ def merge_video_feature_info_for_aggregate(all_metadata: list[LeRobotDatasetMetadata]) -> FeatureDict:
+
+--- a/datasets/lance_backend.py	2026-10-14 09:28:18.506004840 -0700
++++ b/datasets/lance_backend.py	2026-10-14 16:19:57.952889049 -0700
+@@ -36,7 +36,7 @@
+ from functools import partial
+ from itertools import batched
+ from pathlib import Path
+-from typing import TYPE_CHECKING, TypedDict
++from typing import TypeVar, TYPE_CHECKING, TypedDict
+ 
+ import numpy as np
+ import torch
+@@ -94,7 +94,10 @@
+     padding: dict[str, torch.Tensor]
+ 
+ 
+-def _opened[T](resource: T | None) -> T:
++T = TypeVar("T")
++
++
++def _opened(resource: "T | None") -> "T":
+     """Return a lazily-opened reader resource, raising if ``_ensure_open()`` has not run."""
+     if resource is None:
+         raise RuntimeError("LanceDatasetReader is not open; call _ensure_open() first.")
+
+--- a/motors/motors_bus.py	2026-10-14 09:28:18.514004875 -0700
++++ b/motors/motors_bus.py	2026-10-14 16:19:57.940888980 -0700
+@@ -49,8 +49,8 @@
+ from lerobot.utils.decorators import check_if_already_connected, check_if_not_connected
+ from lerobot.utils.utils import enter_pressed, move_cursor_up
+ 
+-type NameOrID = str | int
+-type Value = int | float
++NameOrID = str | int
++Value = int | float
+ 
+ logger = logging.getLogger(__name__)
+ 
+
+--- a/policies/chunk.py	2026-10-14 09:28:18.518004893 -0700
++++ b/policies/chunk.py	2026-10-14 16:19:14.824626040 -0700
+@@ -15,7 +15,13 @@
+ """Policy declarations for direct, current-observation chunk prediction."""
+ 
+ from dataclasses import dataclass
+-from enum import StrEnum
++from enum import Enum
++
++
++class StrEnum(str, Enum):
++    def __str__(self):
++        return str(self.value)
++
+ 
+ 
+ class ExecutionMode(StrEnum):
+
+--- a/policies/dm05/modeling_dm05.py	2026-10-14 09:28:18.518004893 -0700
++++ b/policies/dm05/modeling_dm05.py	2026-10-14 16:19:14.836626117 -0700
+@@ -23,7 +23,8 @@
+ import os
+ from collections import deque
+ from pathlib import Path
+-from typing import Any, Unpack, cast
++from typing import Any, cast
++from typing_extensions import Unpack
+ 
+ import torch
+ import torch.nn.functional as torch_nn_functional
+
+--- a/policies/evo1/modeling_evo1.py	2026-10-14 09:28:18.522004910 -0700
++++ b/policies/evo1/modeling_evo1.py	2026-10-14 16:19:14.836626117 -0700
+@@ -18,7 +18,8 @@
+ from collections import deque
+ from contextlib import nullcontext
+ from pathlib import Path
+-from typing import Any, Unpack
++from typing import Any
++from typing_extensions import Unpack
+ 
+ import torch
+ from torch import Tensor
+
+--- a/policies/factory.py	2026-10-14 09:28:18.522004910 -0700
++++ b/policies/factory.py	2026-10-14 16:19:14.824626040 -0700
+@@ -21,7 +21,8 @@
+ import logging
+ from pathlib import Path
+ from types import ModuleType
+-from typing import TYPE_CHECKING, Any, TypedDict, Unpack
++from typing import TYPE_CHECKING, Any, TypedDict
++from typing_extensions import Unpack
+ 
+ import torch
+ 
+
+--- a/policies/fineart_vla/modeling_fineart_vla.py	2026-10-14 09:28:18.522004910 -0700
++++ b/policies/fineart_vla/modeling_fineart_vla.py	2026-10-14 16:19:14.856626245 -0700
+@@ -22,7 +22,8 @@
+ 
+ import logging
+ from contextlib import nullcontext
+-from typing import TYPE_CHECKING, Any, Unpack
++from typing import TYPE_CHECKING, Any
++from typing_extensions import Unpack
+ 
+ import torch
+ from safetensors import safe_open
+
+--- a/policies/groot/modeling_groot.py	2026-10-14 09:28:18.526004928 -0700
++++ b/policies/groot/modeling_groot.py	2026-10-14 16:19:14.848626193 -0700
+@@ -29,7 +29,8 @@
+ from collections import deque
+ from dataclasses import replace
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Any, TypeVar, Unpack
++from typing import TYPE_CHECKING, Any, TypeVar
++from typing_extensions import Unpack
+ 
+ import torch
+ from huggingface_hub import hf_hub_download
+
+--- a/policies/__init__.py	2026-10-14 09:28:18.514004875 -0700
++++ b/policies/__init__.py	2026-10-14 16:20:52.309186533 -0700
+@@ -21,22 +21,22 @@
+     FeatureSpec,
+ )
+ from .diffusion.configuration_diffusion import DiffusionConfig as DiffusionConfig
+-from .dm05.configuration_dm05 import DM05Config as DM05Config
+-from .eo1.configuration_eo1 import EO1Config as EO1Config
+-from .evo1.configuration_evo1 import Evo1Config as Evo1Config
++# lw310: from .dm05.configuration_dm05 import DM05Config as DM05Config
++# lw310: from .eo1.configuration_eo1 import EO1Config as EO1Config
++# lw310: from .evo1.configuration_evo1 import Evo1Config as Evo1Config
+ from .factory import get_policy_class, make_policy, make_policy_config, make_pre_post_processors
+-from .fastwam.configuration_fastwam import FastWAMConfig as FastWAMConfig
+-from .fineart_vla.configuration_fineart_vla import FineARTVLAConfig as FineARTVLAConfig
+-from .flux3.configuration_flux3 import Flux3Config as Flux3Config
+-from .gaussian_actor.configuration_gaussian_actor import GaussianActorConfig as GaussianActorConfig
+-from .groot.configuration_groot import GrootConfig as GrootConfig
+-from .lawam.configuration_lawam import LaWAMConfig as LaWAMConfig
+-from .lingbot_va.configuration_lingbot_va import LingBotVAConfig as LingBotVAConfig
+-from .molmoact2.configuration_molmoact2 import MolmoAct2Config as MolmoAct2Config
+-from .multi_task_dit.configuration_multi_task_dit import MultiTaskDiTConfig as MultiTaskDiTConfig
+-from .pi0.configuration_pi0 import PI0Config as PI0Config
+-from .pi0_fast.configuration_pi0_fast import PI0FastConfig as PI0FastConfig
+-from .pi05.configuration_pi05 import PI05Config as PI05Config
++# lw310: from .fastwam.configuration_fastwam import FastWAMConfig as FastWAMConfig
++# lw310: from .fineart_vla.configuration_fineart_vla import FineARTVLAConfig as FineARTVLAConfig
++# lw310: from .flux3.configuration_flux3 import Flux3Config as Flux3Config
++# lw310: from .gaussian_actor.configuration_gaussian_actor import GaussianActorConfig as GaussianActorConfig
++# lw310: from .groot.configuration_groot import GrootConfig as GrootConfig
++# lw310: from .lawam.configuration_lawam import LaWAMConfig as LaWAMConfig
++# lw310: from .lingbot_va.configuration_lingbot_va import LingBotVAConfig as LingBotVAConfig
++# lw310: from .molmoact2.configuration_molmoact2 import MolmoAct2Config as MolmoAct2Config
++# lw310: from .multi_task_dit.configuration_multi_task_dit import MultiTaskDiTConfig as MultiTaskDiTConfig
++# lw310: from .pi0.configuration_pi0 import PI0Config as PI0Config
++# lw310: from .pi0_fast.configuration_pi0_fast import PI0FastConfig as PI0FastConfig
++# lw310: from .pi05.configuration_pi05 import PI05Config as PI05Config
+ from .pretrained import PreTrainedPolicy as PreTrainedPolicy
+ from .rtc import (
+     ActionQueue,
+@@ -45,13 +45,13 @@
+     reanchor_relative_rtc_prefix,
+     validate_trained_rtc_horizon,
+ )
+-from .smolvla.configuration_smolvla import SmolVLAConfig as SmolVLAConfig
+-from .tdmpc.configuration_tdmpc import TDMPCConfig as TDMPCConfig
++# lw310: from .smolvla.configuration_smolvla import SmolVLAConfig as SmolVLAConfig
++# lw310: from .tdmpc.configuration_tdmpc import TDMPCConfig as TDMPCConfig
+ from .utils import make_robot_action, prepare_observation_for_inference
+-from .vla_jepa.configuration_vla_jepa import VLAJEPAConfig as VLAJEPAConfig
+-from .vqbet.configuration_vqbet import VQBeTConfig as VQBeTConfig
+-from .wall_x.configuration_wall_x import WallXConfig as WallXConfig
+-from .xvla.configuration_xvla import XVLAConfig as XVLAConfig
++# lw310: from .vla_jepa.configuration_vla_jepa import VLAJEPAConfig as VLAJEPAConfig
++# lw310: from .vqbet.configuration_vqbet import VQBeTConfig as VQBeTConfig
++# lw310: from .wall_x.configuration_wall_x import WallXConfig as WallXConfig
++# lw310: from .xvla.configuration_xvla import XVLAConfig as XVLAConfig
+ 
+ # NOTE: Policy modeling classes (e.g., GaussianActorPolicy) are intentionally NOT re-exported here.
+ # They have heavy optional dependencies and are loaded lazily via get_policy_class().
+
+--- a/policies/pi0/modeling_pi0.py	2026-10-14 09:28:18.534004963 -0700
++++ b/policies/pi0/modeling_pi0.py	2026-10-14 16:19:14.872626347 -0700
+@@ -18,7 +18,8 @@
+ import logging
+ from collections import deque
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Any, Unpack, cast
++from typing import TYPE_CHECKING, Any, cast
++from typing_extensions import Unpack
+ 
+ import torch
+ import torch.nn.functional as F  # noqa: N812
+
+--- a/policies/pi05/modeling_pi05.py	2026-10-14 09:28:18.534004963 -0700
++++ b/policies/pi05/modeling_pi05.py	2026-10-14 16:19:14.852626219 -0700
+@@ -20,7 +20,8 @@
+ from collections.abc import Callable
+ from contextlib import nullcontext
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Any, Unpack, cast
++from typing import TYPE_CHECKING, Any, cast
++from typing_extensions import Unpack
+ 
+ import torch
+ import torch.nn.functional as F  # noqa: N812
+
+--- a/policies/pi0_fast/modeling_pi0_fast.py	2026-10-14 09:28:18.534004963 -0700
++++ b/policies/pi0_fast/modeling_pi0_fast.py	2026-10-14 16:19:14.832626091 -0700
+@@ -18,7 +18,8 @@
+ import logging
+ from collections import deque
+ from pathlib import Path
+-from typing import TYPE_CHECKING, TypedDict, Unpack, cast
++from typing import TYPE_CHECKING, TypedDict, cast
++from typing_extensions import Unpack
+ 
+ import numpy as np
+ import torch
+
+--- a/policies/pretrained.py	2026-10-14 09:28:18.534004963 -0700
++++ b/policies/pretrained.py	2026-10-14 16:19:14.820626014 -0700
+@@ -20,7 +20,8 @@
+ import os
+ import warnings
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Any, ClassVar, TypedDict, TypeVar, Unpack
++from typing import TYPE_CHECKING, Any, ClassVar, TypedDict, TypeVar
++from typing_extensions import Unpack
+ 
+ from huggingface_hub import hf_hub_download, save_torch_state_dict
+ from huggingface_hub.constants import SAFETENSORS_SINGLE_FILE
+
+--- a/policies/smolvla/modeling_smolvla.py	2026-10-14 09:28:18.538004980 -0700
++++ b/policies/smolvla/modeling_smolvla.py	2026-10-14 16:19:14.840626142 -0700
+@@ -54,7 +54,8 @@
+ 
+ import math
+ from collections import deque
+-from typing import Any, Unpack
++from typing import Any
++from typing_extensions import Unpack
+ 
+ import torch
+ import torch.nn.functional as F  # noqa: N812
+
+--- a/policies/wall_x/modeling_wall_x.py	2026-10-14 09:28:18.542004998 -0700
++++ b/policies/wall_x/modeling_wall_x.py	2026-10-14 16:19:07.624579643 -0700
+@@ -38,7 +38,8 @@
+ import math
+ from collections import deque
+ from os import PathLike
+-from typing import TYPE_CHECKING, Any, Self, cast
++from typing import TYPE_CHECKING, Any, cast
++from typing_extensions import Self
+ 
+ import numpy as np
+ import torch
+
+--- a/processor/pipeline.py	2026-10-14 09:28:18.546005016 -0700
++++ b/processor/pipeline.py	2026-10-14 16:17:16.923766678 -0700
+@@ -38,7 +38,7 @@
+ from copy import deepcopy
+ from dataclasses import dataclass, field
+ from pathlib import Path
+-from typing import Any, ClassVar, TypedDict, TypeVar, cast
++from typing import Any, ClassVar, Generic, TypedDict, TypeVar, cast
+ 
+ import torch
+ from huggingface_hub import hf_hub_download, snapshot_download
+@@ -75,7 +75,7 @@
+     _registry: dict[str, type[ProcessorStep]] = {}
+ 
+     @classmethod
+-    def register[StepT: ProcessorStep](cls, name: str | None = None) -> Callable[[type[StepT]], type[StepT]]:
++    def register(cls, name: str | None = None) -> Callable[[type["_StepT"]], type["_StepT"]]:
+         """A class decorator to register a ProcessorStep.
+ 
+         Args:
+@@ -263,15 +263,22 @@
+         )
+ 
+ 
+-def _require_component[T](component: T | None, name: str) -> T:
++_T = TypeVar("_T")
++
++
++def _require_component(component: "_T | None", name: str) -> "_T":
+     """Return a transition component, raising if a processor step dropped it (set it to `None`)."""
+     if component is None:
+         raise ValueError(f"A processor step dropped the {name} from the transition.")
+     return component
+ 
+ 
++TInput = TypeVar("TInput")
++TOutput = TypeVar("TOutput")
++
++
+ @dataclass
+-class DataProcessorPipeline[TInput, TOutput](HubMixin):
++class DataProcessorPipeline(HubMixin, Generic[TInput, TOutput]):
+     """A sequential pipeline for processing data, integrated with the Hugging Face Hub.
+ 
+     This class chains together multiple `ProcessorStep` instances to form a complete
+
+--- a/remote_inference/protocol.py	2026-10-14 09:28:18.546005016 -0700
++++ b/remote_inference/protocol.py	2026-10-14 16:19:14.888626449 -0700
+@@ -17,7 +17,13 @@
+ import math
+ import re
+ from dataclasses import dataclass, field
+-from enum import StrEnum
++from enum import Enum
++
++
++class StrEnum(str, Enum):
++    def __str__(self):
++        return str(self.value)
++
+ from typing import Any
+ 
+ PROTOCOL_VERSION = 1
+
+--- a/rewards/sarm/sarm_utils.py	2026-10-14 09:28:18.550005033 -0700
++++ b/rewards/sarm/sarm_utils.py	2026-10-14 16:19:57.940888980 -0700
+@@ -20,8 +20,8 @@
+ import torch
+ import torch.nn.functional as F  # noqa: N812
+ 
+-type SubtaskNames = Sequence[str] | np.ndarray
+-type SubtaskFrames = Sequence[int] | np.ndarray
++SubtaskNames = Sequence[str] | np.ndarray
++SubtaskFrames = Sequence[int] | np.ndarray
+ 
+ 
+ def find_stage_and_tau(
+
+--- a/rl/buffer.py	2026-10-14 09:28:18.550005033 -0700
++++ b/rl/buffer.py	2026-10-14 16:19:14.816625989 -0700
+@@ -18,7 +18,8 @@
+ import threading
+ from collections.abc import Callable, Sequence
+ from contextlib import suppress
+-from typing import NotRequired, TypedDict
++from typing import TypedDict
++from typing_extensions import NotRequired
+ 
+ import torch
+ import torch.nn.functional as F  # noqa: N812
+
+--- a/robots/rebot_b601_follower/motor_family.py	2026-10-14 09:28:18.554005051 -0700
++++ b/robots/rebot_b601_follower/motor_family.py	2026-10-14 16:19:14.928626705 -0700
+@@ -17,7 +17,13 @@
+ """Motor-family hardware facts and defaults for the reBot B601."""
+ 
+ from dataclasses import dataclass
+-from enum import StrEnum
++from enum import Enum
++
++
++class StrEnum(str, Enum):
++    def __str__(self):
++        return str(self.value)
++
+ 
+ # Joint order shared by both builds.
+ JOINT_NAMES: tuple[str, ...] = (
+
+--- a/transport/zenoh.py	2026-10-14 09:28:18.570005121 -0700
++++ b/transport/zenoh.py	2026-10-14 16:20:02.708916544 -0700
+@@ -27,7 +27,7 @@
+ from contextlib import suppress
+ from dataclasses import dataclass, field
+ from queue import Empty, Full, Queue
+-from typing import TYPE_CHECKING, Any, Literal, cast
++from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast
+ 
+ from lerobot.utils.import_utils import _zenoh_available, require_package
+ 
+@@ -103,7 +103,10 @@
+         raise TransportError("Payload is not bytes or exceeds transport limit")
+ 
+ 
+-class BoundedSubscriber[T]:
++T = TypeVar("T")
++
++
++class BoundedSubscriber(Generic[T]):
+     """Bounded callback-to-consumer FIFO; full queues drop incoming values.
+ 
+     Consumers must inspect ``dropped`` and ``oversized``. The transport owns declared
+
+--- a/utils/io_utils.py	2026-10-14 09:28:18.570005121 -0700
++++ b/utils/io_utils.py	2026-10-14 16:16:53.715570225 -0700
+@@ -16,7 +16,7 @@
+ import json
+ import logging
+ from pathlib import Path
+-from typing import Any
++from typing import Any, TypeVar
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -90,7 +90,10 @@
+             container.mux(packet)
+ 
+ 
+-def deserialize_json_into_object[T: JsonLike](fpath: Path, obj: T) -> T:
++T = TypeVar("T", bound=JsonLike)
++
++
++def deserialize_json_into_object(fpath: Path, obj: T) -> T:
+     """
+     Loads the JSON data from `fpath` and recursively fills `obj` with the
+     corresponding values (strictly matching structure and types).
+
+--- a/utils/transition.py	2026-10-14 09:28:18.570005121 -0700
++++ b/utils/transition.py	2026-10-14 16:19:14.880626398 -0700
+@@ -14,7 +14,8 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
+-from typing import NotRequired, TypedDict
++from typing import TypedDict
++from typing_extensions import NotRequired
+ 
+ import torch
+ 
