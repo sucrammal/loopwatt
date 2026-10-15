@@ -51,11 +51,16 @@ cp -r "$LEROBOT/src/lerobot" "$ENV/src/"
 patch -p1 -d "$ENV/src/lerobot" < "$REPO/jetson/lerobot_py310.patch"
 echo "$ENV/src" > "$ENV/lib/python3.10/site-packages/lerobot_src.pth"
 
-# 5. Check.
+# 5. TensorRT (P1.5): system TensorRT 8.6 Python bindings (from nvidia-jetpack) linked into the env, plus onnx.
+SP="$ENV/lib/python3.10/site-packages"
+for d in tensorrt tensorrt-8.6.2.dist-info; do ln -sfn "/usr/lib/python3.10/dist-packages/$d" "$SP/$d"; done
+pip install -c "$ENV/constraints.txt" "onnx==1.16.2"
+
+# 6. Check.
 python - <<'EOF'
-import torch, torchvision
+import tensorrt, torch, torchvision
 from lerobot.policies.diffusion.modeling_diffusion import DiffusionPolicy  # noqa: F401
 assert torch.cuda.is_available(), "CUDA not available"
-print("torch", torch.__version__, "| torchvision", torchvision.__version__, "|", torch.cuda.get_device_name(0))
+print("torch", torch.__version__, "| torchvision", torchvision.__version__, "| tensorrt", tensorrt.__version__, "|", torch.cuda.get_device_name(0))
 print("lw310 ready")
 EOF

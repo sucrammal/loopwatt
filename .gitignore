@@ -4,6 +4,8 @@ outputs/
 *.onnx
 *.engine
 *.plan
+export/engines/
+*.pt
 results/raw/
 !results/raw/.gitkeep
 
