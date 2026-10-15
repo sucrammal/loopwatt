@@ -1,4 +1,4 @@
-"""P1 latency grid + complete-chunk power for Diffusion Policy (PyTorch engine). See docs/P1_guide.md (P1.6, P1.7).
+"""P1 latency grid + complete-chunk power for Diffusion Policy (PyTorch or TensorRT engine). See docs/P1_guide.md (P1.6, P1.7).
 
 Runs a Diffusion Policy with RANDOM weights. Latency and power depend on the architecture and input
 shapes, not on the weights, so this runs before any policy is trained. Shapes must match the frozen P1
@@ -18,6 +18,8 @@ empty and only latency is recorded, which is enough to test the harness.
 
 Example (Jetson):
   python bench/chunk_bench.py --device cuda --tag 15W_gpu612 --ks 4 8 16 --ta 8 16 32
+  python bench/chunk_bench.py --device cuda --tag 15W_gpu612 --ks 4 8 16 --ta 8 16 32 \
+      --engine tensorrt --engine-dir export/engines/dp_h64_r240x320   # engines from P1.5
 """
 
 import argparse
@@ -26,6 +28,7 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
@@ -131,6 +134,9 @@ def one_chunk(policy, batch, device) -> float:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--device", default="cuda")
+    p.add_argument("--engine", choices=["pytorch", "tensorrt"], default="pytorch")
+    p.add_argument("--engine-dir", help="tensorrt: export dir from export/export_onnx.py + build_engines.sh")
+    p.add_argument("--precision", default="fp16", help="tensorrt: which built engines to load (fp16 / fp32)")
     p.add_argument("--tag", required=True, help="power state label, e.g. 15W_gpu612 or MAXNSUPER_gpumax")
     p.add_argument("--ks", type=int, nargs="+", default=[4, 8, 16])
     p.add_argument("--ta", type=int, nargs="+", default=[8, 16, 32], help="execution horizons for duty runs")
@@ -150,6 +156,11 @@ def main():
     args = p.parse_args()
     if args.resize == [0, 0]:
         args.resize = None
+    if args.engine == "tensorrt":
+        if not args.engine_dir:
+            p.error("--engine tensorrt needs --engine-dir")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from runtime.trt_dp import TRTDiffusionPolicy
 
     dt = 1.0 / args.fps
     ts = Tegrastats()
@@ -159,7 +170,8 @@ def main():
         args.rail = "VDD_IN" if ts.samples and "VDD_IN" in ts.samples[-1][1] else "AGX_MODULE"
     batch = make_batch(args)
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-    common = dict(run_id=run_id, tag=args.tag, engine="pytorch", device=args.device, horizon=args.horizon,
+    engine = "pytorch" if args.engine == "pytorch" else f"tensorrt_{args.precision}"
+    common = dict(run_id=run_id, tag=args.tag, engine=engine, device=args.device, horizon=args.horizon,
                   cams=args.cams, cam_hw="x".join(map(str, args.cam_hw)),
                   resize="x".join(map(str, args.resize)) if args.resize else "none",
                   power_source=f"tegrastats:{args.rail}" if ts.available else "none")
@@ -174,6 +186,8 @@ def main():
 
     for k in args.ks:
         policy = build_policy(args, k)
+        if args.engine == "tensorrt":
+            policy = TRTDiffusionPolicy(policy, args.engine_dir, args.precision)  # same K, same shapes, TRT nets
         for _ in range(args.warmup):
             one_chunk(policy, batch, args.device)
 
