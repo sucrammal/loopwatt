@@ -27,3 +27,28 @@ networks match what `lerobot-train` builds.
 
 Check that the patch still reproduces the env:
 `cp -r ~/lerobot/src/lerobot /tmp/x && patch -p1 -d /tmp/x < jetson/lerobot_py310.patch && diff -rq /tmp/x ~/lw310/src/lerobot`.
+
+## Running a policy on the arm from `~/lw310` (`py310_fix.py`)
+`lerobot_py310.patch` covers only what the *policies* import. Driving the arm goes through
+`lerobot.scripts.lerobot_rollout`, which also pulls `lerobot.datasets` and `lerobot.rollout`, and
+those evaluate py3.12-only generics in annotations. `py310_fix.py` applies the rest, idempotently:
+
+- `from __future__ import annotations` in the modules of `datasets/ rollout/ utils/ envs/`, so
+  annotations are never evaluated at import time. This removes the whole class of errors at once.
+- The `ImageWriterQueue` alias in `datasets/image_writer.py` becomes `typing.Any`, because
+  `queue.Queue[...]` is not subscriptable before 3.12 and an alias assignment is a real expression
+  that `__future__` cannot defer.
+
+It deliberately **skips anything under `scripts/`**. draccus reads the config class off the
+`@parser.wrap()` function annotation, so a deferred annotation hands it the string `"RolloutConfig"`
+and the CLI dies with `'RolloutConfig' is not a module, class, method, or function`.
+
+It also needs these in the env, which `setup_lw310.sh` does not yet install:
+```bash
+ln -sfn /usr/lib/python3.10/dist-packages/cv2 ~/lw310/lib/python3.10/site-packages/cv2  # system OpenCV 4.8
+~/lw310/bin/pip install -c ~/lw310/constraints.txt feetech-servo-sdk pyserial deepdiff datasets av
+~/lw310/bin/python jetson/py310_fix.py
+```
+These edits live in `~/lw310/src/lerobot`, so they survive reboots; only a rebuild of the env loses
+them. Folding them into `setup_lw310.sh` and regenerating `lerobot_py310.patch` is still TODO, and
+the Nano will need them too.
