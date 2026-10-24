@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# The full P1.6 + P1.7 grid: nvpmodel mode x GPU clock x K x T_a, both engines, on the Jetson.
+# Fills Table A (one inference) and Table B (one complete chunk) of docs/P1_guide.md in one pass.
+#
+# Usage, from the repo root on the Jetson, with ~/lw310 active:
+#   sudo -v                       # cache the sudo timestamp; the script keeps it alive
+#   bash bench/run_grid.sh            # both engines over all 11 power states (~75 min)
+#   bash bench/run_grid.sh tensorrt   # TensorRT only (~37 min)
+#   bash bench/run_grid.sh pytorch    # PyTorch only (~38 min)
+#
+# Each mode caps the GPU clock, so the clocks per mode are the ones that mode actually allows
+# (set_power_state.sh clamps anything higher). 15 W only has two steps, 306 and 408 MHz, which is
+# why the state list is 11 points and not 12.
+#
+# Both engines cover every power state. TensorRT is the deployment engine and gets K up to 32;
+# PyTorch is the engine ablation and stops at K=16, because PyTorch K=32 is ~1.3 s even at MAXN and
+# would stall every cell of the grid. Override with PT_KS / TRT_KS if you want those cells anyway.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ENGINES=${*:-tensorrt pytorch}
+ENGINE_DIR=${ENGINE_DIR:-export/engines/dp_h64_crop432x576}
+OUT=${OUT:-results/chunk_bench.csv}
+BUSY_S=${BUSY_S:-12}
+DUTY_S=${DUTY_S:-12}
+IDLE_S=${IDLE_S:-20}      # long enough for a clean P_idle per state (test #2)
+LOCK=/tmp/lw_gpu.lock
+
+# The deployed config, not the guide's frozen one. The trained checkpoints use resize_shape=None
+# with crop_shape=(432, 576) -- 4x the pixels of resize 240x320, which costs only ~7 ms because the
+# ResNet18 was launch-latency-bound at the small size. Horizon 64 is what the retrain targets; it
+# costs no latency (the U-Net is memory-bound, so horizon 32 and 64 measure the same) and it is what
+# makes T_a=32 deployable at all: the async constraint is T_a + d <= horizon - (n_obs_steps - 1).
+SHAPE="--horizon 64 --resize 0 0 --crop-shape 432 576"
+
+# mode id : gpu clocks in MHz, highest first. Descending modes so MAXN runs on the coolest board.
+#
+# MAXN gets the densest sweep because it is the controller's ACTUAL state space: 30W and 15W change
+# TPC_PG_MASK, which power-gates GPU SM clusters and cannot be done without a reboot (gate G3), so
+# a live controller can only move within mask 0 = {MAXN, 50W} x GPU clock. 30W and 15W stay in the
+# grid as static baselines; each needs its own boot, and run_grid.sh skips whichever are unreachable
+# from the mode the board came up in, then prints how to reach them.
+STATES=(
+  "0:max 1020 816 612 408 306"
+  "3:816 408"
+  "2:612 408 306"
+  "1:408 306"
+)
+PT_KS=${PT_KS:-"4 8 16"}      # PyTorch K=32 is ~1.3 s even at MAXN, so it stalls every cell
+TRT_KS=${TRT_KS:-"4 8 16 32"}
+
+sudo -n true 2>/dev/null || { echo "run 'sudo -v' first so the grid does not stop for a password"; exit 1; }
+while true; do sudo -n true; sleep 50; done &   # keep the sudo timestamp alive for the whole run
+KEEPALIVE=$!
+# Always hand the board back: MAXN, clocks unpinned, EMC unlocked, fan returned to nvfancontrol.
+# This runs on Ctrl-C and on any error too -- it is a borrowed board, so it must not be left pinned.
+cleanup() {
+  kill "$KEEPALIVE" 2>/dev/null || true
+  sudo -n bash bench/set_power_state.sh restore 2>/dev/null ||
+    echo "WARNING: could not restore the power state; run 'sudo bash bench/set_power_state.sh restore'"
+}
+trap cleanup EXIT INT TERM
+
+SKIPPED=""
+
+run_point() {   # run_point <mode> <mhz> <engine>
+  local mode=$1 mhz=$2 engine=$3 tag extra ks rc
+  set +e
+  tag=$(sudo bash bench/set_power_state.sh "$mode" "$mhz")
+  rc=$?
+  set -e
+  if [ "$rc" = 2 ]; then                        # needs a reboot: skip, keep the grid going
+    case "$SKIPPED" in *" $mode"*) ;; *) SKIPPED="$SKIPPED $mode" ;; esac
+    return 0
+  fi
+  [ "$rc" = 0 ] || { echo "set_power_state failed for mode $mode @ $mhz"; return 1; }
+  sleep 3                                       # let the clock and the fan settle before measuring
+  if [ "$engine" = tensorrt ]; then
+    extra="--engine tensorrt --engine-dir $ENGINE_DIR"
+    ks=$TRT_KS
+    ename=tensorrt_fp16
+  else
+    extra=""
+    ks=$PT_KS
+    ename=pytorch
+  fi
+  # Resume: a state already measured at THIS shape is skipped, so an interrupted grid can be
+  # restarted without redoing an hour of work. SKIP_DONE=0 forces a re-measure.
+  if [ "${SKIP_DONE:-1}" = 1 ] && [ -f "$OUT" ] &&
+     awk -F, -v t="$tag" -v e="$ename" '$2==t && $3==e && $8=="none_crop432x576"{f=1} END{exit !f}' "$OUT"; then
+    echo "=== $tag  $engine: already in $OUT, skipping ==="
+    return 0
+  fi
+  echo "=== $tag  $engine  K=$ks ==="
+  flock "$LOCK" python bench/chunk_bench.py --device cuda --tag "$tag" \
+    --ks $ks --ta 8 16 32 --busy-s "$BUSY_S" --duty-s "$DUTY_S" --idle-s "$IDLE_S" \
+    $SHAPE --out "$OUT" $extra
+}
+
+for engine in $ENGINES; do
+  for s in "${STATES[@]}"; do
+    mode=${s%%:*}
+    for mhz in ${s#*:}; do run_point "$mode" "$mhz" "$engine"; done
+  done
+done
+
+echo
+echo "grid done -> $OUT   (the board is restored by the exit trap)"
+if [ -n "$SKIPPED" ]; then
+  echo
+  echo "SKIPPED modes needing their own boot (gate G3, TPC power gating):$SKIPPED"
+  for m in $SKIPPED; do
+    echo "  sudo nvpmodel -m $m   # answer YES to reboot, then re-run this script"
+  done
+  echo "  sudo nvpmodel -m 0   # ...and YES again to come back to MAXN when done"
+fi
+echo
+echo "feasibility and cheapest state per (K, T_a):"
+echo "  python analysis/grid_report.py $OUT --resize none_crop432x576"
