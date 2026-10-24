@@ -49,52 +49,57 @@ from lerobot.policies.factory import make_pre_post_processors
 from lerobot.utils.constants import ACTION, OBS_IMAGES, OBS_STATE
 
 GRIPPER = 5  # index of the gripper in state/action (SO-100: 5 arm joints + gripper)
-PHASES = ["approach", "grasp", "transport", "insert", "release"]
+PHASES = ["approach", "grasp", "transport", "insert", "release", "retreat"]
 
 
 # ----------------------------------------------------------------------------- phase detector
 def label_phases(state: np.ndarray, fps: int, grasp_win_s: float = 0.5) -> list[str]:
     """Rule-based phase labels for one episode from its state trajectory (T, 6).
 
-    closed  = gripper moved more than 50% of the episode's range away from its starting (open) value
-    approach  : before the first close, more than grasp_win_s before it
-    grasp     : within grasp_win_s of the first close
-    transport : closed, arm joint speed above the closed-segment median
-    insert    : closed, slow, after transport has started
-    release   : after the gripper reopens
+    Gripper on this dataset (SO-100, %): ~1 at rest, ~35-45 open, ~15-20 holding the peg.
+    Events: t_open = first g > OPEN; t_grip = first g < HOLD after t_open (closes on the peg);
+            t_rel = first g > RELEASE after t_grip (opens to let go).
+    approach  : start .. t_grip - w        (idle, reach, open)
+    grasp     : t_grip - w .. t_grip + w
+    transport : holding, up to the last fast segment
+    insert    : holding, after the arm's last fast motion (slow final descent / mating) .. t_rel
+    release   : t_rel .. t_rel + w
+    retreat   : afterwards (return to rest)
     """
+    OPEN, HOLD, RELEASE, FAST = 30.0, 25.0, 28.0, 35.0  # gripper %, gripper %, gripper %, deg/s
     T = len(state)
     g = state[:, GRIPPER]
-    g0 = np.median(g[: max(3, fps // 3)])
-    span = np.max(np.abs(g - g0))
-    closed = np.abs(g - g0) > 0.5 * span if span > 1e-6 else np.zeros(T, bool)
     speed = np.r_[0.0, np.linalg.norm(np.diff(state[:, :GRIPPER], axis=0), axis=1)] * fps
-    k = max(1, fps // 6)  # ~170 ms smoothing
+    k = max(1, fps // 5)
     speed = np.convolve(speed, np.ones(k) / k, mode="same")
-
-    labels = ["approach"] * T
-    idx_closed = np.flatnonzero(closed)
-    if len(idx_closed) == 0:
-        return labels
-    t_close = idx_closed[0]
-    after = np.flatnonzero(~closed[t_close:])
-    t_open = t_close + after[0] if len(after) else T
     w = int(grasp_win_s * fps)
-    thr = np.median(speed[t_close:t_open]) if t_open > t_close else 0.0
-    seen_transport = False
+    labels = ["approach"] * T
+    opened = np.flatnonzero(g > OPEN)
+    if len(opened) == 0:
+        return labels
+    t_open = opened[0]
+    closing = np.flatnonzero(g[t_open:] < HOLD)
+    if len(closing) == 0:
+        return labels
+    t_grip = t_open + closing[0]
+    rel = np.flatnonzero(g[t_grip + w:] > RELEASE)
+    t_rel = t_grip + w + rel[0] if len(rel) else T
+    hold = np.arange(t_grip + w, t_rel)
+    fast = hold[speed[hold] > FAST] if len(hold) else hold
+    t_ins = fast[-1] + 1 if len(fast) else t_grip + w
     for t in range(T):
-        if t < t_close - w:
+        if t < t_grip - w:
             labels[t] = "approach"
-        elif t < t_close + w:
+        elif t < t_grip + w:
             labels[t] = "grasp"
-        elif t < t_open:
-            if speed[t] > thr and not (seen_transport and t > (t_close + t_open) / 2 and speed[t] < 1.5 * thr):
-                labels[t] = "transport"
-                seen_transport = True
-            else:
-                labels[t] = "insert" if seen_transport else "transport"
-        else:
+        elif t < t_ins:
+            labels[t] = "transport"
+        elif t < t_rel:
+            labels[t] = "insert"
+        elif t < t_rel + w:
             labels[t] = "release"
+        else:
+            labels[t] = "retreat"
     return labels
 
 
