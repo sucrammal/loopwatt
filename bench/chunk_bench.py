@@ -101,6 +101,7 @@ def build_policy(args, k: int) -> DiffusionPolicy:
         drop_n_last_frames=args.horizon - 16 - N_OBS_STEPS + 1,
         resize_shape=tuple(args.resize) if args.resize else None,
         crop_ratio=args.crop_ratio,
+        crop_shape=tuple(args.crop_shape) if getattr(args, "crop_shape", None) else None,
         noise_scheduler_type="DDIM",
         num_inference_steps=k,
         pretrained_backbone_weights=None,
@@ -145,6 +146,8 @@ def main():
     p.add_argument("--cam-hw", type=int, nargs=2, default=[480, 640], help="camera frame size fed to the policy")
     p.add_argument("--resize", type=int, nargs=2, default=[240, 320], help="in-model resize; pass 0 0 for none")
     p.add_argument("--crop-ratio", type=float, default=0.9)
+    p.add_argument("--crop-shape", type=int, nargs=2, help="explicit crop (H W), as the trained checkpoints "
+                   "use: resize_shape=None, crop_shape=[432,576]. crop_ratio only applies when --resize is set")
     p.add_argument("--horizon", type=int, default=64)
     p.add_argument("--rail", default="auto",
                    help="tegrastats rail to average; auto = VDD_IN if present, else AGX_MODULE (sum of AGX rails)")
@@ -173,7 +176,8 @@ def main():
     engine = "pytorch" if args.engine == "pytorch" else f"tensorrt_{args.precision}"
     common = dict(run_id=run_id, tag=args.tag, engine=engine, device=args.device, horizon=args.horizon,
                   cams=args.cams, cam_hw="x".join(map(str, args.cam_hw)),
-                  resize="x".join(map(str, args.resize)) if args.resize else "none",
+                  resize=("x".join(map(str, args.resize)) if args.resize else "none")
+                         + (f"_crop{args.crop_shape[0]}x{args.crop_shape[1]}" if args.crop_shape else ""),
                   power_source=f"tegrastats:{args.rail}" if ts.available else "none")
     rows = []
 
