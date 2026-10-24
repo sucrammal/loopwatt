@@ -70,7 +70,12 @@ def main():
     p.add_argument("--cam-hw", type=int, nargs=2, default=[480, 640])
     p.add_argument("--resize", type=int, nargs=2, default=[240, 320], help="pass 0 0 for none")
     p.add_argument("--crop-ratio", type=float, default=0.9)
+    p.add_argument("--crop-shape", type=int, nargs=2,
+                   help="explicit crop (H W); crop_ratio only applies when --resize is set")
     p.add_argument("--horizon", type=int, default=64)
+    p.add_argument("--policy-path", help="trained checkpoint (HF repo id or local dir), e.g. "
+                   "loopwatt/loopwatt_peg_diffusion. Its config overrides every shape flag above. "
+                   "Needed for gate G4; without it the engines carry seeded random weights.")
     args = p.parse_args()
     args.device = "cuda"
     if args.resize == [0, 0]:
@@ -79,7 +84,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
 
     torch.manual_seed(args.seed)
-    policy = build_policy(args, k=16)  # K isn't part of either graph
+    if args.policy_path:
+        from runtime.load_policy import load_ddim_policy, shape_args  # noqa: E402
+
+        policy = load_ddim_policy(args.policy_path, k=16, device="cuda")  # K isn't part of either graph
+        args = argparse.Namespace(**{**vars(args), **vars(shape_args(policy))})
+    else:
+        policy = build_policy(args, k=16)  # K isn't part of either graph
     model = policy.diffusion
     batch = make_batch(args)
     images = torch.stack([batch[k] for k in policy.config.image_features], dim=-4)
@@ -108,9 +119,9 @@ def main():
                             text=True).stdout.strip()
     meta = {
         "shapes": shape_key(policy.config),
-        "weights": f"random, torch.manual_seed({args.seed})",
+        "weights": args.policy_path or f"random, torch.manual_seed({args.seed})",
         "config": {"cams": args.cams, "cam_hw": args.cam_hw, "resize": args.resize, "crop_ratio": args.crop_ratio,
-                   "horizon": args.horizon},
+                   "crop_shape": args.crop_shape, "horizon": args.horizon},
         "opset": OPSET,
         "torch": torch.__version__,
         "loopwatt_commit": commit,

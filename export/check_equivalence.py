@@ -39,7 +39,8 @@ def main():
     d = Path(args.engine_dir)
     cfg = json.loads((d / "meta.json").read_text())["config"]
     shape_args = argparse.Namespace(device="cuda", cams=cfg["cams"], cam_hw=cfg["cam_hw"], resize=cfg["resize"],
-                                    crop_ratio=cfg["crop_ratio"], horizon=cfg["horizon"])
+                                    crop_ratio=cfg["crop_ratio"], crop_shape=cfg.get("crop_shape"),
+                                    horizon=cfg["horizon"])
 
     policy = build_policy(shape_args, k=16)
     policy.load_state_dict(torch.load(d / "weights.pt", map_location="cuda"))
