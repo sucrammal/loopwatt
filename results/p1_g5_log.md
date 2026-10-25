@@ -72,6 +72,46 @@ So its 0/10 cannot be blamed on timing, which leaves the config defects in
 `docs/retrain_brief_v2.md` -- `chunk_size=32` against a default of 100, and 50k steps against a
 default of 100k -- as the explanation.
 
+### The first async engine was wrong, and the metrics hid it
+
+The engine above appended each landing chunk behind the remainder of the previous one and kept the
+buffer full, so every action waited a full buffer depth before being sent. On hardware the arm
+tracked fine through the slow approach and then oscillated violently once it was carrying the peg:
+a delay-induced limit cycle. Measured afterwards at TensorRT K=16:
+
+| | min | median | max |
+|---|---|---|---|
+| append (broken) | 171 ms | **769 ms** | 1040 ms |
+| sync, for reference | 129 ms | 379 ms | 629 ms |
+
+Twice as stale as the engine it replaced, while cadence read 29.92 Hz with zero stalls. **Cadence
+and starvation are blind to this**, which is the real lesson: the harness measured the thing that
+was easy to measure rather than the thing that destabilises an arm.
+
+The fix is to splice rather than append -- a landing chunk replaces the buffer and drops its first
+`d = ceil(L/dt)` actions, so the buffer holds `chunk[d : d+T_a]`. That is the proposal's own
+constraint, `T_a + d <= horizon - (n_obs_steps - 1)`, and it is why the constraint was in the
+proposal to begin with.
+
+After the fix, same board, same checkpoint, 300 ticks:
+
+| engine | eff Hz | stalls | staleness min/med/max | jump med | jump p99 |
+|---|---|---|---|---|---|
+| sync | 25.69 | 0 | 148 / 398 / 648 ms | 1.905 | 26.45 |
+| asyncchunk | **29.91** | 0 steady | 167 / 385 / 602 ms | 1.857 | 23.90 |
+
+Staleness now matches sync, the cadence loss is gone, and the command-to-command jump is marginally
+*smaller* than sync's. Three checks guard the class of bug: `--selftest` compares the spliced
+commands against the sync engine's and requires them to be bit-identical (measured 0.000e+00 across
+16 actions at an 81-unit action scale), staleness is reported against its `L + (T_a-1)*dt` bound,
+and the jump is measured at the engine output so the two engines are directly comparable.
+
+The ~25-unit jump at the p99 appears in **both** engines. It is the seam between consecutive chunks,
+inherent to chunked execution, and it is exaggerated here because a frozen test scene makes the
+policy re-predict the same opening trajectory every time so each boundary rewinds along it. It is
+not a property of splicing. Smoothing that seam is what RTC's guided mode buys, at the cost of a
+backward pass per denoising step and the TensorRT engine.
+
 **The hybrid is slower than predicted.** The estimate was ~92 ms for TRT K=16, extrapolated from
 the horizon-64 full-TensorRT grid as `21 + 4.48*K`. The measured 128.4 ms implies ~8 ms per
 denoising step rather than 4.5. Two reasons: the horizon-32 engine is not 2x faster than the
