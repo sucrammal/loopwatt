@@ -1,0 +1,183 @@
+% COMS 6998, Fall 2026 -- P1: Exploration & Progress
+% Based on the course P1 template (official ISCA 2026 IEEE class).
+% DRAFT -- numbers sourced from docs/P1_guide.md, docs/P1_results.md, results/*.csv
+
+\documentclass[conference,10pt,letterpaper]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{flushend}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hyphens]{url}
+\usepackage[hidelinks]{hyperref}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{LoopWatt: Phase-Aware Joint Selection of Inference Budget and Power State for Edge Robot Policies}
+\author{\IEEEauthorblockN{Shawn Kathuria (shk2199), Mikul Saravanan (ms6858), Shiyao Lam (sml2286)}
+\IEEEauthorblockA{COMS 6998: AI-Native Computing $\mid$ Fall 2026\\
+P1: Exploration \& Progress $\mid$ Due October 26, 2026, 11:59 PM ET}}
+
+\begin{document}
+\maketitle
+\thispagestyle{plain}
+\pagestyle{plain}
+
+\section{Project Direction and Updates}
+\textbf{Goal.} LoopWatt asks whether a runtime controller that picks a robot policy's inference
+budget (DDIM steps $K$, execution horizon $T_a$) and the edge board's power state $S$ together, per
+task phase, uses less energy per successful task than the best static setting and than tuning the
+two sides separately. The research question is unchanged from the proposal. What changed is the
+platform and how we run the policy, all driven by what the first three weeks turned up.
+
+\textbf{Updates since the proposal.}
+(1)~\emph{Board.} The Orin Nano Super was not available, so all P1 measurements are on a borrowed
+Jetson AGX Orin 64\,GB (15/30/50\,W and \texttt{MAXN}). The Nano remains the second board.
+(2)~\emph{Engine.} PyTorch cannot meet the deadline at $K{=}16$, so we deploy a TensorRT FP16 hybrid
+that replaces only the denoising U-Net, the one part whose cost scales with $K$.
+(3)~\emph{Async execution.} LeRobot only supports asynchronous chunked execution for flow-matching
+VLAs, not Diffusion Policy or ACT, so we wrote our own engine.
+(4)~\emph{Task.} The original peg-in-hole scene was visually blind at the moment of mating: the
+carried block hid the peg from both cameras. We redesigned it as a peg-into-slot task where the
+wrist camera sees the peg tip and slot together, and recorded 76 new demonstrations.
+(5)~\emph{Policy.} Real trials failed at insertion; we traced this to four training configuration
+bugs (Sec.~II) and are retraining. (6)~\emph{Power sensing.} The INA260 rig is not built yet, so
+power here is uncalibrated \texttt{tegrastats} module power and servo energy is not yet measured.
+
+\section{Exploration and Findings}
+\textbf{The hardware knobs interact on this board.} The proposal's main risk was that the AGX would
+be so fast that latency sits far below the chunk deadline and the knobs stop interacting. They do
+not. Across 424 grid points (15 power states over all four \texttt{nvpmodel} modes and their GPU
+clocks, $\times$ $K$ $\times$ $T_a$, both engines), the cheapest feasible power state changes with
+$(K, T_a)$: five different states win across the TensorRT grid and four across PyTorch. This is the
+hardware half of H1, measured before any controller exists.
+
+\textbf{Running slow beats racing to idle.} At a fixed $(K, T_a)$, lower clocks win:
+\texttt{15W} at 408\,MHz is the cheapest feasible state in 8 of 12 TensorRT cells, 25--30\% below
+\texttt{MAXN} at full clock (10.2 vs.\ 13.3\,W average chunk power at $K{=}16$, $T_a{=}16$). Idle
+power barely moves across states (7.7--9.8\,W) while busy power more than doubles, so finishing
+early buys little. We also found
+that \texttt{jetson\_clocks} raises idle power from 7.0 to 9.8\,W, so it is excluded from all runs.
+
+\textbf{Switching cost limits what the controller can use.} Changing \texttt{nvpmodel} mode
+between \texttt{MAXN} and \texttt{50W} takes 1.36\,s until latency is stable (p95 1.49\,s, 20 reps),
+longer than any chunk (533\,ms at $T_a{=}16$). \texttt{15W} and \texttt{30W} power-gate GPU clusters
+and need a reboot. A GPU clock change applies in 58\,ms and settles in 260\,ms going up and about
+620\,ms going down. So the live controller switches GPU clocks only, inside one mode; \texttt{15W}
+and \texttt{30W} remain static baselines. Restricted to live states, \texttt{50W} at 408\,MHz still
+wins 9 of 12 TensorRT cells, and a downward switch only fits in a $T_a{=}32$ chunk.
+
+\textbf{The memory clock is a stronger knob than the GPU clock.} The denoiser is bound by weight
+memory traffic, so we capped the memory clock with the GPU fixed at 1300\,MHz. At $K{=}16$, going from
+3199 to 2133\,MHz raises latency 36\% (78 to 106\,ms), cuts busy power 18\%, and gives the lowest
+average chunk power of the three points (12.7 vs.\ 13.3\,W at $T_a{=}16$); 666\,MHz is 3.5$\times$
+slower and no cheaper. Memory clock becomes a third axis of $S$.
+
+\textbf{Latency is linear in $K$.} One inference costs a fixed encoder time plus a per-step U-Net
+time: about 42\,ms/step in PyTorch, 8\,ms/step in the TensorRT hybrid, and
+$21 + 4.5K$\,ms in full TensorRT. PyTorch at $K{=}16$ takes 671\,ms against a 533\,ms chunk, which
+is infeasible at every $T_a$; the hybrid brings it to 128\,ms ($d{=}4$ control steps of delay).
+
+\textbf{$K$ is a weak quality knob; delay is not.} We replayed held-out demonstrations through the
+policy at each $K$ from identical starting noise and measured action error per phase, using a
+gripper- and speed-based phase detector. Cutting $K$ from 16 to 4 changes the actions by 0.018
+(normalized MAE against $K{=}100$), about 10$\times$ less than the policy's own error against the
+demonstrations (0.147). Delay matters more: executing a chunk 5 steps late raises error 21\%
+overall, 17--23\% in every phase except transport, where it is 13\%
+(Fig.~\ref{fig:delay}). So for this policy the per-phase tradeoff lives in $T_a$ and $S$ more than in
+$K$, which we will recheck on the retrained policy.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, width=\columnwidth, height=3.4cm, bar width=7pt,
+  symbolic x coords={approach,grasp,transport,insert,release,retreat},
+  xtick=data, x tick label style={font=\scriptsize},
+  y tick label style={font=\scriptsize}, ylabel style={font=\scriptsize},
+  ylabel={Action error}, ymin=0, ymax=0.32, enlarge x limits=0.1,
+  legend style={font=\scriptsize, at={(0.02,0.98)}, anchor=north west, legend columns=3, draw=none},
+]
+\addplot coordinates {(approach,0.153) (grasp,0.153) (transport,0.112) (insert,0.118) (release,0.220) (retreat,0.157)};
+\addplot coordinates {(approach,0.187) (grasp,0.179) (transport,0.127) (insert,0.143) (release,0.261) (retreat,0.193)};
+\addplot coordinates {(approach,0.206) (grasp,0.191) (transport,0.130) (insert,0.158) (release,0.290) (retreat,0.210)};
+\legend{$d{=}0$, $d{=}5$, $d{=}8$}
+\end{axis}
+\end{tikzpicture}
+\vspace{-2mm}
+\caption{Held-out action error (normalized MAE vs.\ demonstrations, $K{=}16$, $T_a{=}16$) by phase
+and execution delay $d$. Changing $K$ from 4 to 100 moves every bar by under 0.007.}
+\label{fig:delay}
+\vspace{-3mm}
+\end{figure}
+
+\textbf{The policy, not the runtime, is the bottleneck.} Real trials on the arm at \texttt{MAXN}
+(Table~\ref{tab:trials}) never reached the 12/20 gate. Every failure happened at the final insertion;
+pick and approach were reliable. Offline, the same policy scores 0.046 error on demonstrations it
+trained on and 0.147 on held-out ones, a 3$\times$ generalization gap. We traced this to four
+configuration bugs, all on the training side: the loss was not masked for padded actions, so the
+policy learned to freeze at the end of each episode, exactly at insertion and release; EMA weights,
+standard for Diffusion Policy~\cite{chi2023diffusion}, were off; training stopped at 30k steps; and
+ACT~\cite{zhao2023act} ran with a 32-step chunk instead of its native 100.
+
+\begin{table}[t]
+\centering
+\caption{Real trials, peg insertion v1, AGX at \texttt{MAXN}, $T_a{=}16$.}
+\label{tab:trials}
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}l l c c c Y@{}}
+\toprule
+Policy & Engine & $K$ & $L_{\text{med}}$ & $d$ & Success \\
+\midrule
+DP & PyTorch & 8 & 346\,ms & 11 & 0/10 \\
+DP & PyTorch & 4 & 183\,ms & 6 & 1/10 \\
+DP & TRT hybrid & 16 & ${\sim}$92\,ms & 3 & 3/10 \\
+ACT & PyTorch & -- & 91\,ms & 3 & 0/10 \\
+\bottomrule
+\end{tabularx}
+\vspace{-3mm}
+\end{table}
+
+\textbf{Measuring the right thing.} Our first async engine appended each new chunk behind the old
+one. Cadence read 29.9\,Hz with zero stalls, yet actions were a median 769\,ms stale, twice the
+synchronous engine, and the arm oscillated while carrying the peg. Replacing the buffer and skipping
+the first $d$ actions of each new chunk, the proposal's own $T_a + d$ constraint from
+RTC~\cite{black2025rtc}, fixed it (385\,ms, 29.9\,Hz). The lesson for evaluation: rate and stall
+counts can look perfect while staleness, the quantity that destabilizes the arm, is wrong, so we now
+report staleness directly.
+
+\section{Implementation and Infrastructure Progress}
+\textbf{Working.} The board runs two Python environments (a GPU PyTorch build for inference and a
+patched LeRobot for the arm). \texttt{bench/} holds the chunk benchmark that produced the 331-point
+grid and a power-state script that pins mode and GPU clock without \texttt{jetson\_clocks}.
+\texttt{export/} builds the TensorRT engines and checks them against PyTorch (passed: the
+TensorRT-vs-PyTorch action difference is under 10\% of the $K{=}16$ vs $K{=}4$ difference).
+\texttt{runtime/} has the async engine with a self-test that requires bit-identical actions to the
+synchronous engine. \texttt{analysis/} has the offline $K$/delay sweep, the phase detector, and a
+latency-vs-$K$ benchmark. Training runs on rented GPUs from a script that pins LeRobot to a fixed
+commit, and the scene-v2 dataset (76 episodes) is on our Hugging Face organization.
+
+\textbf{Not yet done.} INA260 calibration (G6): every power figure above is uncalibrated, and servo energy, which H4 depends on,
+is unmeasured. The phase detector is rule-based and still needs checking against labeled frames.
+
+\section{Next Steps}
+\textbf{Before the Nov~6 midterm.} (1) Retrain Diffusion Policy on scene v2 with horizon 64, masked
+padding and EMA, and ACT at chunk size 100, saving checkpoints every 10k steps and stopping when
+held-out error plateaus rather than at a fixed 200k. (2) Run 20 trials at the fixed configuration to
+pass G5. (3) Wire the INA260 rig (G6), so the power numbers are calibrated and include servos.
+(4) Rerun the per-phase quality sweep on the new policy, and extend the grid with memory-clock
+points across GPU clocks.
+
+\textbf{For Milestone~2 (Nov~9).} Build the first lookup table from the hardware grid and the
+quality profile, run the controller end to end on the arm, and compare it against the best static
+configuration and Static-Max in a pilot. If the Nano arrives, run its latency and power grid, since
+it should put the deadline inside the knob range for TensorRT as well.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
