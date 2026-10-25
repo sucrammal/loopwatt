@@ -213,8 +213,14 @@ class AsyncChunkInferenceEngine(InferenceEngine):
         self._paused.clear()
         self._wake.set()
 
-    def notify_observation(self, obs: dict) -> None:
-        self._publish_obs(obs)
+    # notify_observation is deliberately NOT overridden. The control loop calls it with
+    # `obs_processed` (strategies/core.py:218), which is the output of
+    # robot_observation_processor -- a different shape from the `build_dataset_frame` output that
+    # get_action receives, and it is published first on the same tick. Storing both in one slot
+    # would let the worker consume the wrong format. RTC keeps the two apart and rebuilds the
+    # frame itself; we simply take observations from get_action, which is called on every tick
+    # that needs an action. That is every tick at the default interpolation_multiplier of 1 --
+    # raising the multiplier would let observations go stale by up to that many ticks.
 
     def get_action(self, obs_frame: dict | None):
         """Pop one buffered action. Returns None when the buffer is empty -- a stalled tick.
