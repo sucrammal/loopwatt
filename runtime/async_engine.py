@@ -62,6 +62,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from lerobot.policies.utils import populate_queues, prepare_observation_for_inference  # noqa: E402
+from lerobot.utils.constants import ACTION, OBS_IMAGES  # noqa: E402
 from lerobot.utils.robot_utils import precise_sleep  # noqa: E402
 
 # LeRobot moved the inference engines between the version pinned in ~/lw310 on the Jetson (top-level
@@ -82,6 +83,31 @@ except ModuleNotFoundError:  # pragma: no cover - depends on the installed LeRob
     )
 
 logger = logging.getLogger(__name__)
+
+
+def prepare_chunk_batch(policy, observation: dict) -> dict:
+    """Everything ``select_action`` does before ``predict_action_chunk``, and nothing it does after.
+
+    Skipping this was not optional. For Diffusion, select_action pops the ``action`` key -- which
+    the preprocessor leaves set to None -- and stacks the per-camera tensors into ``OBS_IMAGES``
+    *before* populating the observation queues, with a comment in LeRobot noting the order matters.
+    Calling populate_queues on the raw batch instead puts None into the ACTION queue and
+    predict_action_chunk dies in torch.stack.
+
+    ACT keeps a plain ``_action_queue`` deque rather than a ``_queues`` dict, has no observation
+    history, and builds its own image list inside predict_action_chunk, so it takes the
+    preprocessed batch unchanged.
+    """
+    queues = getattr(policy, "_queues", None)
+    if not isinstance(queues, dict):
+        return observation
+    batch = dict(observation)
+    batch.pop(ACTION, None)
+    if policy.config.image_features:
+        batch[OBS_IMAGES] = torch.stack([batch[k] for k in policy.config.image_features], dim=-4)
+    policy._queues = populate_queues(queues, batch)
+    return batch
+
 
 # No `from __future__ import annotations` here on purpose: draccus resolves the dataclass field
 # annotations below at runtime, and deferring them is the trap that broke the py3.10 rollout fixes
@@ -369,10 +395,10 @@ class AsyncChunkInferenceEngine(InferenceEngine):
             observation = prepare_observation_for_inference(observation, self._device, task, self._robot_type)
             observation = self._preprocessor(observation)
             # select_action would do this itself, but it also slices to one action and hides the
-            # rest in a queue we cannot splice. Populating explicitly keeps the observation history
+            # rest in a queue we cannot splice. Preparing explicitly keeps the observation history
             # semantics identical -- populate_queues fills to maxlen by copying on first use.
-            self._policy._queues = populate_queues(self._policy._queues, observation)
-            chunk = self._policy.predict_action_chunk(observation)
+            batch = prepare_chunk_batch(self._policy, observation)
+            chunk = self._policy.predict_action_chunk(batch)
             # The postprocessor is a stateless unnormalizer, so per-action is safe and matches
             # exactly what the sync engine does to a single action.
             actions = [self._postprocessor(chunk[:, i]).squeeze(0).cpu() for i in range(chunk.shape[1])]
@@ -549,9 +575,12 @@ def _selftest(cfg, policy, pre, post, args, state_dim) -> int:
     policy.reset()
     engine = _build("async", policy, pre, post, cfg, args, state_dim)
     with torch.inference_mode():
-        batch = prep(obs)
-        policy._queues = populate_queues(policy._queues, batch)
-        chunk = policy.predict_action_chunk(batch, noise=noise) if noise is not None else policy.predict_action_chunk(batch)
+        batch = prepare_chunk_batch(policy, prep(obs))
+        chunk = (
+            policy.predict_action_chunk(batch, noise=noise)
+            if noise is not None
+            else policy.predict_action_chunk(batch)
+        )
         got = [post(chunk[:, i]).squeeze(0).cpu() for i in range(chunk.shape[1])][: engine._t_a]
 
     n = min(len(ref), len(got))
