@@ -1,4 +1,4 @@
-"""Export the Diffusion Policy to two ONNX graphs for TensorRT (P1.5). Run on the Jetson (lw310 env).
+"""Export the Diffusion Policy to two ONNX graphs for TensorRT. Run on the Jetson (lw310 env).
 
   encoder.onnx: LeRobot's _prepare_global_conditioning with the resize/crop step removed (that step stays in
                 PyTorch, runtime/trt_dp.py). Inputs: images (1, n_obs, n_cams, 3, h, w) already resized+cropped,
@@ -10,10 +10,13 @@
 Writes to <out>/: encoder.onnx, unet.onnx, weights.pt (the exact policy weights, for the equivalence check),
 meta.json (shapes + provenance). Then run export/build_engines.sh <out>.
 
-Random weights for now (seeded): latency doesn't depend on them. Re-export from the trained checkpoint once
-P1.3 is done.
+Without --policy-path the weights are random (seeded), which is enough for the latency grid: latency
+depends on the architecture and input shapes, not on the trained values. Pass --policy-path to export
+engines for a trial, where the weights obviously do matter.
 
-Example: python export/export_onnx.py --horizon 64 --out export/engines/dp_h64_r240x320
+Example (the deployed shape):
+  python export/export_onnx.py --horizon 32 --resize 0 0 --crop-shape 432 576 \
+    --policy-path $HOME/ckpt/loopwatt_peg_diffusion_k8 --out export/engines/dp_peg_h32
 """
 
 import argparse

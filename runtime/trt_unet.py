@@ -73,7 +73,7 @@ def attach_trt_unet(policy, engine_dir: str | Path, precision: str = "fp16"):
 def _self_check():
     """Same weights, same observation, same starting noise, PyTorch U-Net vs TensorRT U-Net.
 
-    Pass rule from docs/P1_guide.md P1.5: the TRT-vs-PyTorch action difference must be far smaller
+    Pass rule (docs/P1_guide.md, gate G4): the TRT-vs-PyTorch action difference must be far smaller
     than the K=16-vs-K=4 difference in PyTorch. Anything near that reference means the engine is
     changing the actions as much as halving the compute budget would.
     """

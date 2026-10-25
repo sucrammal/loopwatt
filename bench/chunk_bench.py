@@ -1,10 +1,10 @@
-"""P1 latency grid + complete-chunk power for Diffusion Policy (PyTorch or TensorRT engine). See docs/P1_guide.md (P1.6, P1.7).
+"""P1 latency grid + complete-chunk power for Diffusion Policy (PyTorch or TensorRT engine). See docs/P1_guide.md §3 (Tables A and B).
 
 Runs a Diffusion Policy with RANDOM weights. Latency and power depend on the architecture and input
 shapes, not on the weights, so this runs before any policy is trained. Shapes must match the frozen P1
 config (2 cameras at 640x480, resized in-model, horizon 64, 2 observation steps).
 
-This script does NOT change the power state. Set the nvpmodel mode / GPU clock first (P1.6), then pass
+This script does NOT change the power state. Set the nvpmodel mode / GPU clock first, then pass
 a --tag describing it. One invocation = one power state.
 
 Per K it records:
@@ -19,7 +19,7 @@ empty and only latency is recorded, which is enough to test the harness.
 Example (Jetson):
   python bench/chunk_bench.py --device cuda --tag 15W_gpu612 --ks 4 8 16 --ta 8 16 32
   python bench/chunk_bench.py --device cuda --tag 15W_gpu612 --ks 4 8 16 --ta 8 16 32 \
-      --engine tensorrt --engine-dir export/engines/dp_h64_r240x320   # engines from P1.5
+      --engine tensorrt --engine-dir export/engines/dp_h64_r240x320   # engines from export/
 """
 
 import argparse
@@ -138,7 +138,7 @@ def main():
     p.add_argument("--engine", choices=["pytorch", "tensorrt"], default="pytorch")
     p.add_argument("--engine-dir", help="tensorrt: export dir from export/export_onnx.py + build_engines.sh")
     p.add_argument("--precision", default="fp16", help="tensorrt: which built engines to load (fp16 / fp32)")
-    p.add_argument("--tag", required=True, help="power state label, e.g. 15W_gpu612 or MAXNSUPER_gpumax")
+    p.add_argument("--tag", required=True, help="power state label, e.g. MODE_50W_gpu612 or MAXN_gpumax")
     p.add_argument("--ks", type=int, nargs="+", default=[4, 8, 16])
     p.add_argument("--ta", type=int, nargs="+", default=[8, 16, 32], help="execution horizons for duty runs")
     p.add_argument("--fps", type=float, default=30.0, help="control rate; dt = 1/fps")

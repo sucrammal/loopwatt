@@ -1,8 +1,0 @@
-run_id,tag,engine,device,horizon,cams,cam_hw,resize,k,ta,run,lat_med_ms,lat_p99_ms,p_mw,n,stalls,temp_c,power_source
-20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,,,idle,,,7854.0,,,44.4,tegrastats:AGX_MODULE
-20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,4,,busy,183.42,184.02,33795.8,55,,47.3,tegrastats:AGX_MODULE
-20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,4,16,duty,183.42,184.02,17236.8,15,0,46.8,tegrastats:AGX_MODULE
-20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,8,,busy,346.06,346.36,33711.4,29,,48.5,tegrastats:AGX_MODULE
-20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,8,16,duty,346.06,346.36,25225.9,15,0,48.6,tegrastats:AGX_MODULE
-20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,16,,busy,671.28,671.47,33579.0,15,,50.1,tegrastats:AGX_MODULE
-20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,16,16,duty,671.28,671.47,33573.1,12,12,50.7,tegrastats:AGX_MODULE

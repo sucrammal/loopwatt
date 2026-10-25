@@ -1,4 +1,10 @@
-# G5 success-rate log (peg insertion, 10-trial blocks)
+# P1 results: on-arm trials and the async engine
+
+What the arm actually did, and what the runtime work measured. The hardware grid (R2) and the gate
+outcomes it settles live in [`P1_guide.md`](P1_guide.md) §4; the training-side diagnosis that follows
+from the failures below is in [`retrain_brief_v2.md`](retrain_brief_v2.md).
+
+## G5 success-rate log (10-trial blocks)
 
 Gate G5 wants >= 12/20 (60%) from one policy at a fixed configuration. These are the blocks run so
 far, all on the AGX at MAXN / GPU 1300 MHz, `--strategy.type=base --inference.type=sync`, cameras
@@ -21,10 +27,14 @@ the mechanism (d drops 6 -> 3 while K doubles) and matches Mikul's offline sweep
 in K, +23% at d=8), so it is worth extending block 3 to 20 trials before drawing a conclusion -- but
 as it stands it is suggestive, not evidence.
 
-Every block shares the same failure mode: pick and approach succeed, mating fails. That is the
-phase the `drop_n_last_frames=7` bug corrupts (it should be `horizon + n_obs_steps - 2 = 47` for
-horizon 64, or 15 for the current horizon 32), so the retrain is still the main lever on G5 and no
-runtime knob is expected to close a 30% -> 60% gap by itself.
+Every block shares the same failure mode: pick and approach succeed, mating fails. That is exactly
+the phase corrupted by training on padded targets — DP was regressing copy-held padding on the
+windows anchored at the end of each episode, because `do_mask_loss_for_padding` defaults to `False`.
+Correcting `drop_n_last_frames` alone does **not** fix it; see
+[`retrain_brief_v2.md`](retrain_brief_v2.md) for the derivation and the other three config bugs.
+
+So the retrain is the main lever on G5, and no runtime knob is expected to close a 30% -> 60% gap by
+itself.
 
 ## Asynchronous execution is unavailable for both policies
 
@@ -69,7 +79,7 @@ hardware, the policy or the scene.
 
 **ACT was never latency-bound.** At 90.7 ms it clears the budget even synchronously, at 27.4 Hz.
 So its 0/10 cannot be blamed on timing, which leaves the config defects in
-`docs/retrain_brief_v2.md` -- `chunk_size=32` against a default of 100, and 50k steps against a
+[`retrain_brief_v2.md`](retrain_brief_v2.md) -- `chunk_size=32` against a default of 100, and 50k steps against a
 default of 100k -- as the explanation.
 
 ### The first async engine was wrong, and the metrics hid it

@@ -1,4 +1,4 @@
-"""TensorRT vs PyTorch equivalence check (P1.5). Run on the Jetson after build_engines.sh.
+"""TensorRT vs PyTorch equivalence check (gate G4). Run on the Jetson after build_engines.sh.
 
 Same weights (weights.pt from the export), same observation and same starting noise into both engines.
 Pass rule from the guide: the TensorRT-vs-PyTorch action difference must be much smaller than the
