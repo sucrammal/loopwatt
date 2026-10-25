@@ -149,6 +149,7 @@ class AsyncChunkInferenceEngine(InferenceEngine):
         self._starved_startup = 0
         self._has_popped = False
         self._min_depth: int | None = None
+        self._staleness: list = []
 
         logger.info(
             "AsyncChunkInferenceEngine initialized (device=%s, prefetch=%d, fps=%.1f)",
@@ -233,7 +234,11 @@ class AsyncChunkInferenceEngine(InferenceEngine):
 
         with self._lock:
             if self._buf:
-                action, task = self._buf.popleft()
+                action, task, obs_t = self._buf.popleft()
+                # Age of the observation this action was computed from, at the moment it is sent.
+                # Cadence and stalls say nothing about this, and it is what actually destabilises
+                # the arm: a command derived from where the robot was half a second ago.
+                self._staleness.append((time.perf_counter() - obs_t) * 1e3)
                 self._pops += 1
                 self._has_popped = True
                 depth = len(self._buf)
@@ -264,6 +269,7 @@ class AsyncChunkInferenceEngine(InferenceEngine):
         self._wake.set()
 
     def _run(self) -> None:
+        chunk_obs_t = None
         while not self._shutdown.is_set():
             if self._paused.is_set():
                 self._wait()
@@ -291,9 +297,15 @@ class AsyncChunkInferenceEngine(InferenceEngine):
                 return
             dur_ms = (time.perf_counter() - t_start) * 1e3
 
+            # A slow call ran a real inference, so it starts a new chunk whose observation is the
+            # one read at t_start. A fast call only popped that chunk's internal queue, so its
+            # action still belongs to the earlier observation.
+            if dur_ms > 2.5 * (1000.0 / self._fps) or chunk_obs_t is None:
+                chunk_obs_t = t_start
+
             with self._lock:
                 before = len(self._buf)
-                self._buf.append((action, task))
+                self._buf.append((action, task, chunk_obs_t))
                 self._calls.append((t_start - self._t0, dur_ms, before, len(self._buf)))
 
     def _wait(self) -> None:
@@ -345,6 +357,9 @@ class AsyncChunkInferenceEngine(InferenceEngine):
             "L_med_ms": statistics.median(slow) if slow else 0.0,
             "L_max_ms": max(slow) if slow else 0.0,
             "d_steps": int(-(-statistics.median(slow) // dt_ms)) if slow else 0,
+            "stale_med_ms": statistics.median(self._staleness) if self._staleness else 0.0,
+            "stale_max_ms": max(self._staleness) if self._staleness else 0.0,
+            "stale_min_ms": min(self._staleness) if self._staleness else 0.0,
         }
 
     def _write_metrics(self) -> None:
@@ -556,6 +571,12 @@ def main() -> None:
             f"(max {s['L_max_ms']:.1f}), d={s['d_steps']} ticks"
         )
         print(f"              prefetch={s['prefetch']} ticks, slack floor={s['slack_ticks_min']} ticks")
+        sync_min, sync_max = s["L_med_ms"], s["L_med_ms"] + (n_act - 1) * dt_ms
+        print(
+            f"              ACTION STALENESS  async {s['stale_min_ms']:.0f}/"
+            f"{s['stale_med_ms']:.0f}/{s['stale_max_ms']:.0f} ms (min/med/max)   "
+            f"sync would be {sync_min:.0f}/{(sync_min + sync_max) / 2:.0f}/{sync_max:.0f} ms"
+        )
         print(
             f"              stalls: {s['stall_startup']} filling the first chunk (one-off), "
             f"{s['stall_steady']} in steady state"
