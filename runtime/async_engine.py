@@ -622,10 +622,20 @@ def _drive(engine, make_obs, fps: float, ticks: int, label: str) -> dict:
     engine.start()
     t0 = time.perf_counter()
     starved = late = 0
+    # Jump between consecutive commands, measured at the engine's output so sync and async are
+    # directly comparable. This is what the arm actually feels, and it is the honest way to ask
+    # whether splicing is jerkier than the engine it replaces -- chunked execution has a seam
+    # either way, at the boundary between one chunk and the next.
+    jumps, prev = [], None
     for _ in range(ticks):
         tick_start = time.perf_counter()
-        if engine.get_action(make_obs()) is None:
+        action = engine.get_action(make_obs())
+        if action is None:
             starved += 1
+        else:
+            if prev is not None:
+                jumps.append((action - prev).abs().max().item())
+            prev = action
         remaining = dt - (time.perf_counter() - tick_start)
         if remaining > 0:
             precise_sleep(remaining)
@@ -633,6 +643,7 @@ def _drive(engine, make_obs, fps: float, ticks: int, label: str) -> dict:
             late += 1
     elapsed = time.perf_counter() - t0
     engine.stop()
+    jumps.sort()
     return {
         "label": label,
         "ticks": ticks,
@@ -640,6 +651,9 @@ def _drive(engine, make_obs, fps: float, ticks: int, label: str) -> dict:
         "hz": ticks / elapsed,
         "starved": starved,
         "late": late,
+        "jump_med": jumps[len(jumps) // 2] if jumps else 0.0,
+        "jump_p99": jumps[int(len(jumps) * 0.99)] if jumps else 0.0,
+        "jump_max": jumps[-1] if jumps else 0.0,
     }
 
 
@@ -701,9 +715,16 @@ def main() -> None:
         post.reset()
 
     print(f"\n{args.ticks} ticks at a nominal {args.fps:.0f} Hz ({dt_ms:.1f} ms/tick)\n")
-    print(f"{'engine':<8}{'elapsed':>9}{'eff Hz':>9}{'late':>7}{'stalled':>9}")
+    print(
+        f"{'engine':<8}{'elapsed':>9}{'eff Hz':>9}{'late':>7}{'stalled':>9}"
+        f"{'jump med':>10}{'p99':>8}{'max':>8}"
+    )
     for r in rows:
-        print(f"{r['label']:<8}{r['elapsed_s']:>8.2f}s{r['hz']:>9.2f}{r['late']:>7}{r['starved']:>9}")
+        print(
+            f"{r['label']:<8}{r['elapsed_s']:>8.2f}s{r['hz']:>9.2f}{r['late']:>7}{r['starved']:>9}"
+            f"{r['jump_med']:>10.3f}{r['jump_p99']:>8.2f}{r['jump_max']:>8.2f}"
+        )
+    print("  jump = max joint change between consecutive commands, in action units")
 
     if async_engine is not None:
         s = async_engine.summary()
