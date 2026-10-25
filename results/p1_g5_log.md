@@ -46,20 +46,36 @@ computes its prefix correction by autograd through the denoiser (`modeling_rtc.p
 a backward pass per denoising step and cannot run on a TensorRT engine. Plain overlap needs no
 gradients, so it composes with `runtime/trt_unet.py`.
 
-Verified offline on the Mac (MPS, `~/ckpt/dp_k8`, horizon 32, K=8, 240 ticks at a nominal 30 Hz),
-with the test loop reproducing LeRobot's own pacing -- deadline measured from each tick's own start,
-so an overrunning tick is never clawed back (`cycle_timer.py:379`):
+Measured on the AGX (CUDA, MAXN, 300 ticks at a nominal 30 Hz, no robot), with the harness
+reproducing LeRobot's own pacing -- deadline from each tick's own start, so an overrunning tick is
+never clawed back (`cycle_timer.py:379`):
 
-| engine | elapsed | effective Hz | late ticks | steady-state stalls |
-|---|---|---|---|---|
-| sync | 12.49 s | **19.22** | 18 | 0 |
-| asyncchunk | 8.00 s | **29.98** | 0 | 0 |
+| policy | engine | K | L_med | d | sync Hz | async Hz | slack floor | steady stalls |
+|---|---|---|---|---|---|---|---|---|
+| DP | PyTorch | 8 | 338.7 ms | 11 | **18.86** | **29.92** | 5 / 16 | 0 |
+| DP | TRT U-Net hybrid | 16 | 128.4 ms | 4 | 25.67 | 29.92 | 12 / 16 | 0 |
+| ACT | PyTorch | n/a | 90.7 ms | 3 | 27.39 | 29.46 | 6 / 16 | 0 |
 
-L_med was 313 ms (d=10). The async run held the nominal rate exactly, with a slack floor of 5 ticks
--- the buffer fell to 5 of 16 at the worst moment and never emptied. The 10 stalls it does report
-are the one-off cost of filling the first chunk, which LeRobot excludes from its own cadence
-reporting for the same reason (`cycle_timer.py:388`).
+All three hold the nominal rate under the async engine with zero steady-state stalls. The stalls
+each run does report are the one-off cost of filling the first chunk, which LeRobot excludes from
+its own cadence reporting for the same reason (`cycle_timer.py:388`).
 
-Sync at 19.22 Hz against the 18.22 Hz measured on the AGX is the useful cross-check: the cadence
-loss was never jitter, it was `T_a*dt + L` instead of `T_a*dt`, and it is structural to the sync
-engine rather than a property of the hardware or the policy.
+Three things to take from this.
+
+**The sync penalty is confirmed, not modelled.** DP K=8 under the sync engine runs at 18.86 Hz here
+against the 18.22 Hz the real rollout reported on the arm. The cadence loss was never jitter; it is
+`T_a*dt + L` instead of `T_a*dt`, structural to the sync engine rather than a property of the
+hardware, the policy or the scene.
+
+**ACT was never latency-bound.** At 90.7 ms it clears the budget even synchronously, at 27.4 Hz.
+So its 0/10 cannot be blamed on timing, which leaves the config defects in
+`docs/retrain_brief_v2.md` -- `chunk_size=32` against a default of 100, and 50k steps against a
+default of 100k -- as the explanation.
+
+**The hybrid is slower than predicted.** The estimate was ~92 ms for TRT K=16, extrapolated from
+the horizon-64 full-TensorRT grid as `21 + 4.48*K`. The measured 128.4 ms implies ~8 ms per
+denoising step rather than 4.5. Two reasons: the horizon-32 engine is not 2x faster than the
+horizon-64 one because the U-Net is weight-memory-bound, not sequence-bound, and the hybrid pays a
+PyTorch/TensorRT handoff on each of the K steps that full-TensorRT does not. It is still
+comfortably feasible (d=4, slack floor 12 of 16), but the per-step figure to use in the H1 map for
+the hybrid is ~8 ms, not 4.5.
