@@ -1,4 +1,4 @@
-"""Diffusion Policy inference with TensorRT engines (P1.5). Drop-in for LeRobot's predict_action_chunk.
+"""Diffusion Policy inference with TensorRT engines. Drop-in for LeRobot's predict_action_chunk.
 
 Two engines, built by export/export_onnx.py + export/build_engines.sh:
   encoder: resized+cropped images (B, n_obs, n_cams, 3, h, w) + state (B, n_obs, 6) -> global_cond

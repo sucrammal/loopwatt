@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build TensorRT engines from export_onnx.py output (P1.5). Run on the Jetson.
+# Build TensorRT engines from export_onnx.py output. Run on the Jetson.
 # TensorRT picks kernels by timing them, so the clocks during the build matter: pin them first
 # (sudo jetson_clocks) and they are recorded in build_<precision>.txt next to the engines.
 #

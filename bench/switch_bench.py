@@ -1,4 +1,4 @@
-"""Power-state switching overhead (P1.8, gate G3). Run on the Jetson. See docs/P1_guide.md Table C.
+"""Power-state switching overhead (R3, gate G3). Run on the Jetson. See docs/P1_guide.md Table C.
 
 A runtime controller can only change the power state if the change fits in a chunk's spare time. For
 every switch this measures three times, all from the instant the switch is requested:

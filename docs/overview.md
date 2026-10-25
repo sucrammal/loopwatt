@@ -1,7 +1,7 @@
 # LoopWatt in one page
 
 ## Setup
-An SO-100 arm runs a learned policy (Diffusion Policy) on a Jetson Orin Nano Super, doing peg insertion.
+An SO-100 arm runs a learned policy (Diffusion Policy) on a Jetson AGX Orin 64 GB, doing peg insertion.
 The loop repeats: compute a chunk of actions, execute them, compute the next chunk.
 
 ## Problem

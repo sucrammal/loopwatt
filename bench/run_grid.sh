@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The full P1.6 + P1.7 grid: nvpmodel mode x GPU clock x K x T_a, both engines, on the Jetson.
+# The full R2 grid: nvpmodel mode x GPU clock x K x T_a, both engines, on the Jetson.
 # Fills Table A (one inference) and Table B (one complete chunk) of docs/P1_guide.md in one pass.
 #
 # Usage, from the repo root on the Jetson, with ~/lw310 active:

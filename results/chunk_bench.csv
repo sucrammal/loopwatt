@@ -317,3 +317,16 @@ run_id,tag,engine,device,horizon,cams,cam_hw,resize,k,ta,run,lat_med_ms,lat_p99_
 20261024_155051,MODE_50W_gpu408,pytorch,cuda,64,2,480x640,none_crop432x576,16,8,duty,1532.71,1532.87,15525.9,8,8,43.8,tegrastats:AGX_MODULE
 20261024_155051,MODE_50W_gpu408,pytorch,cuda,64,2,480x640,none_crop432x576,16,16,duty,1532.71,1532.87,15536.8,8,8,43.8,tegrastats:AGX_MODULE
 20261024_155051,MODE_50W_gpu408,pytorch,cuda,64,2,480x640,none_crop432x576,16,32,duty,1532.71,1532.87,15550.4,8,8,43.8,tegrastats:AGX_MODULE
+20261014_162138,MAXN_unpinned_prelim,pytorch,cuda,64,2,480x640,240x320,,,idle,,,7948.0,,,47.3,tegrastats:AGX_MODULE
+20261014_162138,MAXN_unpinned_prelim,pytorch,cuda,64,2,480x640,240x320,16,,busy,667.76,670.53,33192.1,15,,50.3,tegrastats:AGX_MODULE
+20261014_162138,MAXN_unpinned_prelim,pytorch,cuda,64,2,480x640,240x320,16,16,duty,667.76,670.53,33445.0,12,12,51.1,tegrastats:AGX_MODULE
+20261014_162216,MAXN_unpinned_prelim,pytorch,cuda,32,2,480x640,240x320,,,idle,,,7932.7,,,49.1,tegrastats:AGX_MODULE
+20261014_162216,MAXN_unpinned_prelim,pytorch,cuda,32,2,480x640,240x320,16,,busy,665.31,668.68,33200.1,16,,51.6,tegrastats:AGX_MODULE
+20261014_162216,MAXN_unpinned_prelim,pytorch,cuda,32,2,480x640,240x320,16,16,duty,665.31,668.68,33238.4,13,13,52.3,tegrastats:AGX_MODULE
+20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,,,idle,,,7854.0,,,44.4,tegrastats:AGX_MODULE
+20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,4,,busy,183.42,184.02,33795.8,55,,47.3,tegrastats:AGX_MODULE
+20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,4,16,duty,183.42,184.02,17236.8,15,0,46.8,tegrastats:AGX_MODULE
+20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,8,,busy,346.06,346.36,33711.4,29,,48.5,tegrastats:AGX_MODULE
+20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,8,16,duty,346.06,346.36,25225.9,15,0,48.6,tegrastats:AGX_MODULE
+20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,16,,busy,671.28,671.47,33579.0,15,,50.1,tegrastats:AGX_MODULE
+20261024_133951,REALCFG_MAXN_unpinned,pytorch,cuda,32,2,480x640,none_crop432x576,16,16,duty,671.28,671.47,33573.1,12,12,50.7,tegrastats:AGX_MODULE

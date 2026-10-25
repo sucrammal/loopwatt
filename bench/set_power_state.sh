@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One grid point for P1.6 / P1.7: set the nvpmodel mode, pin the GPU clock, pin the fan.
+# One grid point for the R2 latency/power grid: set the nvpmodel mode, pin the GPU clock, pin the fan.
 # Needs root. Prints the --tag for chunk_bench.py on stdout, and a provenance line on stderr.
 #
 # Usage:

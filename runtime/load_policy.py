@@ -1,4 +1,4 @@
-"""Load a trained Diffusion Policy checkpoint so K is sweepable (P1.3 -> P1.5, P1.10, gate G4).
+"""Load a trained Diffusion Policy checkpoint so K is sweepable (gate G4).
 
 The P1 checkpoints were trained with DDPM over 100 timesteps:
 

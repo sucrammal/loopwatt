@@ -5,6 +5,14 @@ mating: the carried block hid the peg from the overhead camera while the wrist c
 but the block it was holding. 40 real trials across DP and ACT produced 4 successes, none of them
 at the insertion phase.
 
+> **As built, this is a design doc and the session deviated from it.** What
+> `loopwatt/loopwatt_slot_v2_full` actually contains is **76 episodes** (not the 100–150 below) of a
+> **yellow block carried to a slot in a red plate** — the inverse of the red-peg-on-yellow-plate
+> colour scheme specified here, using fixtures already on hand rather than the printed peg. The task
+> string is `Pick up the yellow block and insert it into the slot`. The geometry below is therefore
+> the intended design, not a description of the recorded data; the hue separation and the
+> non-blind final alignment, which were the point, both hold either way.
+
 In v2 the carried object is slim, so it occludes almost nothing and the target stays visible to the
 overhead camera up to contact. The wrist camera becomes useful for the first time: it can hold the
 peg tip and the slot mouth in the same frame during final approach.
@@ -79,7 +87,7 @@ Collect at stage 1. Do not start tighter.
 
 - Socket Ø13.0 x 12 mm deep — 1 mm clearance so the lift is easy and the reset is fast.
 - Chamfer the socket mouth so a human reset self-seats without looking.
-- Move the stand over the existing `u`/`v` randomization grid already used in `results/p1_trials.csv`.
+- Move the stand over the existing `u`/`v` randomization grid already used in `robot/eval_positions.csv`.
   Keep the target plate fixed; randomizing both at once is more variation than ~100 episodes can
   cover.
 

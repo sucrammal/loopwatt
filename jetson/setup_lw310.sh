@@ -51,7 +51,7 @@ cp -r "$LEROBOT/src/lerobot" "$ENV/src/"
 patch -p1 -d "$ENV/src/lerobot" < "$REPO/jetson/lerobot_py310.patch"
 echo "$ENV/src" > "$ENV/lib/python3.10/site-packages/lerobot_src.pth"
 
-# 5. TensorRT (P1.5): system TensorRT 8.6 Python bindings (from nvidia-jetpack) linked into the env, plus onnx.
+# 5. TensorRT: system TensorRT 8.6 Python bindings (from nvidia-jetpack) linked into the env, plus onnx.
 SP="$ENV/lib/python3.10/site-packages"
 for d in tensorrt tensorrt-8.6.2.dist-info; do ln -sfn "/usr/lib/python3.10/dist-packages/$d" "$SP/$d"; done
 pip install -c "$ENV/constraints.txt" "onnx==1.16.2"
