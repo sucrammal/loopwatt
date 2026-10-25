@@ -1,7 +1,7 @@
 # Retrain brief v2 — for Mikul / Shawn
 
 After 40 real trials (DP PyTorch K=8 0/10, DP K=4 1/10, DP TRT-hybrid K=16 3/10, ACT 0/10) we traced
-the two failure modes to two separate config bugs. Both are training-side.
+the failures to four config bugs. All of them are training-side.
 
 **Train on the new dataset: `loopwatt/loopwatt_slot_v2_full`** (private, 76 episodes, 43,121 frames,
 24.0 min @ 30 fps, task string `Pick up the yellow block and insert it into the slot`). It replaces
@@ -16,7 +16,9 @@ alone how much came from which. That is an acceptable trade at this point in P1,
 runtime result does not depend on it: R1/G5 needs *a* policy that succeeds often enough to measure
 energy per success, not an attribution of why it succeeds.
 
-Line numbers are LeRobot 0.6.2 (`src/lerobot/`).
+Line numbers are LeRobot at commit `53feaef37b67` (`src/lerobot/`), which is what the AGX runs.
+**There is no `0.6.2` on PyPI** — releases stop at 0.6.1 and the "0.6.2" the AGX reports is a git
+checkout's dev version, so pin the commit as the install command below does.
 
 ## Bug 1 — Diffusion Policy is trained on padded targets at exactly the insertion phase
 
@@ -87,18 +89,43 @@ sweep `n_action_steps` at inference anyway, and a longer chunk *widens* the usab
 the staleness constraint is `T_a + d <= chunk_size - (n_obs_steps - 1)`. At chunk_size 32 we could
 barely fit T_a=16; at 100 we get T_a=32 with room to spare.
 
-## Bug 3 (both) — undertrained
+## Bug 3 (DP) — no EMA
+
+`EMAConfig.enable` is `False` (`configs/default.py:195`), and its own docstring says what that
+costs:
+
+> Standard practice for diffusion-style policies (Chi et al. 2023, "Diffusion Policy", section
+> V.D): the reference implementation enables it in every config and evaluates the EMA weights. Off
+> by default here because it keeps a second full copy of the parameters in memory.
+
+So v1 trained a diffusion policy without the weight averaging its reference implementation treats
+as mandatory. The only cost of fixing it is one extra copy of the parameters in GPU memory.
+
+**Fix:** `--ema.enable=true`.
+
+**Then evaluate `<repo_id>-ema`, not `<repo_id>`.** The averaged weights are pushed to a sibling
+repo (`lerobot_train.py:1136`) while the repo root gets the live weights. Every periodic checkpoint
+also carries a loadable `pretrained_model_ema/` (`:1032`), and the shadow is restored on `--resume`
+(`:860`), so this does not weaken crash recovery.
+
+Not for ACT: EMA is a diffusion-policy practice and ACT's reference implementation does not use it.
+
+## Bug 4 (both) — undertrained
 
 `configs/train.py:142` defaults to `steps: int = 100_000`. DP ran 30k, ACT ran 50k. Go to at least
 100k for both; DP commonly wants 200k.
 
+One caveat on step count: `push_to_hub` fires at `lerobot_train.py:1120`, **after** the training
+loop. A run that is killed part-way has put nothing on the Hub, so a completed 100k run beats a
+200k one that does not finish.
+
 ## Commands
 
-RunPod setup. Pin LeRobot rather than taking latest: every line number and default in this brief is
-0.6.2, and `-U` can move a default under you.
+RunPod setup. Pin LeRobot to the commit rather than a release: every line number and default in this brief is
+that commit, and a PyPI release can move a default under you.
 
 ```bash
-pip install -U "lerobot[all]==0.6.2" && hf auth login   # needs loopwatt org read access
+pip install "lerobot[all] @ git+https://github.com/huggingface/lerobot.git@53feaef37b67" && hf auth login   # needs loopwatt org read access
 cd /workspace
 ```
 
@@ -116,6 +143,7 @@ nohup lerobot-train \
   --policy.num_inference_steps=16 \
   --policy.crop_shape="[432,576]" \
   --policy.use_amp=true --policy.device=cuda \
+  --ema.enable=true \
   --policy.push_to_hub=true --policy.repo_id=loopwatt/slot_v2_diffusion_h64 \
   --output_dir=outputs/train/slot_v2_diffusion_h64 --job_name=slot_v2_diffusion_h64 \
   --batch_size=64 --num_workers=16 \
@@ -138,8 +166,16 @@ nohup lerobot-train \
   > slot_v2_act_c100.log 2>&1 &
 ```
 
-`save_freq=10000` rather than 5000: at 200k steps that is 20 checkpoints instead of 40, and DP
-checkpoints are not small. If the pod might be reclaimed, drop it back to 5000.
+`save_freq=10000` rather than 5000: at 200k steps that is 20 checkpoints instead of 40, and a DP
+checkpoint at horizon 64 is 3.3 GB (1.1 GB of weights plus 2.2 GB of optimizer state), roughly
+doubled with EMA. On a 50 GB disk that fills up, so prune as you go or raise `save_freq`.
+
+Lower `--num_workers` to 8 on a many-core machine. torch sizes its intra-op thread pool from the
+core count and every dataloader worker inherits it, so on a 224-core box `--num_workers=16` asks
+for thousands of threads and training dies with `RuntimeError: can't start new thread` about a
+minute in. Setting `OMP_NUM_THREADS=8` first lets you raise the worker count again.
+
+When you evaluate, pull **`loopwatt/slot_v2_diffusion_h64-ema`** for DP.
 
 Keep `crop_shape=[432,576]` on the DP run: the TensorRT engine and the whole power grid were built
 at that shape, and changing it invalidates both.
