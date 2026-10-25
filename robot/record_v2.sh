@@ -22,6 +22,11 @@ RESET_S=${RESET_S:-12}
 RESUME=${RESUME:-false}
 TASK=${TASK:-"Pick up the yellow block and insert it into the slot"}
 
+# LeRobotDataset.resume refuses root=None: with no explicit root it would write into the
+# revision-safe Hub snapshot cache and corrupt it (lerobot_dataset.py:943). Passing the path
+# explicitly is also what a fresh run resolves to, so this is set unconditionally.
+ROOT=${ROOT:-$HOME/.cache/huggingface/lerobot/$REPO_ID}
+
 # Serial by id, not /dev/ttyACM*, which swaps with plug order. Mapping confirmed by enumeration
 # time: ...5970 was already present and was the follower during the rollout; ...58FA appeared when
 # the leader was plugged in. If the leader does not drive the arm, swap these two.
@@ -65,6 +70,7 @@ exec "$VENV/bin/lerobot-record" \
   --teleop.port="$LEADER" \
   --teleop.id=my_leader \
   --dataset.repo_id="$REPO_ID" \
+  --dataset.root="$ROOT" \
   --dataset.single_task="$TASK" \
   --dataset.fps=30 \
   --dataset.num_episodes="$EPISODES" \

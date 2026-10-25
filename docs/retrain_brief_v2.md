@@ -1,8 +1,20 @@
 # Retrain brief v2 — for Mikul / Shawn
 
 After 40 real trials (DP PyTorch K=8 0/10, DP K=4 1/10, DP TRT-hybrid K=16 3/10, ACT 0/10) we traced
-the two failure modes to two separate config bugs. Both are training-side. No new data is needed to
-test either fix.
+the two failure modes to two separate config bugs. Both are training-side.
+
+**Train on the new dataset: `loopwatt/loopwatt_slot_v2_full`** (private, 76 episodes, 43,121 frames,
+24.0 min @ 30 fps, task string `Pick up the yellow block and insert it into the slot`). It replaces
+`loopwatt/loopwatt_peg` for every run below.
+
+Two things changed at once, which is deliberate but worth stating plainly so nobody reads a
+success as evidence for the wrong cause: the config bugs below are fixed **and** the scene was
+inverted (the gripper now carries the peg to a fixed slot instead of lowering a through-hole block
+over a thin peg, so the wrist camera sees the grasped object and the target together — see
+`docs/setup/scene_v2_peg_into_slot.md`). If the retrain succeeds we will not know from this run
+alone how much came from which. That is an acceptable trade at this point in P1, because the
+runtime result does not depend on it: R1/G5 needs *a* policy that succeeds often enough to measure
+energy per success, not an attribution of why it succeeds.
 
 Line numbers are LeRobot 0.6.2 (`src/lerobot/`).
 
@@ -22,10 +34,38 @@ episode, all of them anchored in the last second of the demo. That is the releas
 
 This matches the observed behaviour exactly: pick and approach are clean, mating fails.
 
-**Fix (do both):**
-- `--policy.drop_n_last_frames=47` for horizon 64 (64 - 16 - 2 + 1), or `15` if you stay at horizon 32.
-- `--policy.do_mask_loss_for_padding=true` — this makes the result correct regardless of whether the
-  arithmetic above is right, so it is worth setting even with the first fix in place.
+### The formula does not eliminate padding, and this is the part to get right
+
+`drop_n_last_frames` alone cannot fix this, and it is worth being precise because it is easy to set
+the number and assume the job is done.
+
+`action_delta_indices` is `range(1 - n_obs_steps, 1 - n_obs_steps + horizon)`
+(`configuration_diffusion.py:255`), so a sample at index `i` needs actions out to
+`i + horizon - n_obs_steps`. `EpisodeAwareSampler` keeps `i <= to - drop_n_last_frames - 1`
+(`sampler.py:87`). Padding is eliminated only when
+
+    drop_n_last_frames >= horizon - n_obs_steps
+
+which is **30** at horizon 32 and **62** at horizon 64. The shipped formula
+`horizon - n_action_steps - n_obs_steps + 1` gives 15 and 47. The gap is
+`n_action_steps - 1 = 15` either way, independent of horizon: **15 padded windows per episode
+survive any correct value of `drop_n_last_frames`**, and they are the 15 anchored closest to the
+end of the episode — the release-and-insert phase.
+
+That is what upstream's comment on line 116 actually says: it "avoids excessive padding", not all of
+it. The original is not trying to eliminate padding, it is trying to keep enough training windows to
+be worth sampling.
+
+So `do_mask_loss_for_padding` is not a safety net on the arithmetic. It is **the** fix; the
+`drop_n_last_frames` correction only reduces how much it has to mask.
+
+**Fix (do both, and the second one is the load-bearing one):**
+- `--policy.do_mask_loss_for_padding=true`. Without it, no value of `drop_n_last_frames` stops DP
+  regressing copy-held padding at the insertion phase.
+- `--policy.drop_n_last_frames=47` for horizon 64 (64 - 16 - 2 + 1), or `15` if you stay at horizon
+  32. Raising it to the full 62 / 30 would eliminate padding outright, but it also throws away every
+  window anchored in the last two seconds, which is the phase we most need represented. Keep the
+  formula's value and mask the loss.
 
 ## Bug 2 — ACT was configured as if it were a Diffusion Policy
 
@@ -54,10 +94,18 @@ barely fit T_a=16; at 100 we get T_a=32 with room to spare.
 
 ## Commands
 
+RunPod setup. Pin LeRobot rather than taking latest: every line number and default in this brief is
+0.6.2, and `-U` can move a default under you.
+
 ```bash
-# Diffusion — horizon 64 so T_a=32 is reachable, padding fixed, 4x the steps
-lerobot-train \
-  --dataset.repo_id=loopwatt/loopwatt_peg \
+pip install -U "lerobot[all]==0.6.2" && hf auth login   # needs loopwatt org read access
+cd /workspace
+```
+
+```bash
+# Diffusion -- horizon 64 so T_a=32 is reachable, padding masked, 200k steps
+nohup lerobot-train \
+  --dataset.repo_id=loopwatt/loopwatt_slot_v2_full \
   --policy.type=diffusion \
   --policy.horizon=64 \
   --policy.n_action_steps=16 \
@@ -67,25 +115,58 @@ lerobot-train \
   --policy.noise_scheduler_type=DDIM \
   --policy.num_inference_steps=16 \
   --policy.crop_shape="[432,576]" \
-  --steps=200000 \
-  --policy.push_to_hub=true --policy.repo_id=loopwatt/loopwatt_peg_diffusion_h64
+  --policy.use_amp=true --policy.device=cuda \
+  --policy.push_to_hub=true --policy.repo_id=loopwatt/slot_v2_diffusion_h64 \
+  --output_dir=outputs/train/slot_v2_diffusion_h64 --job_name=slot_v2_diffusion_h64 \
+  --batch_size=64 --num_workers=16 \
+  --steps=200000 --save_freq=10000 --log_freq=100 \
+  --wandb.enable=true --wandb.project=loopwatt --wandb.mode=online \
+  > slot_v2_diffusion_h64.log 2>&1 &
 
-# ACT — native chunk size, 2x the steps
-lerobot-train \
-  --dataset.repo_id=loopwatt/loopwatt_peg \
+# ACT -- native chunk size, 100k steps
+nohup lerobot-train \
+  --dataset.repo_id=loopwatt/loopwatt_slot_v2_full \
   --policy.type=act \
   --policy.chunk_size=100 \
   --policy.n_action_steps=16 \
-  --steps=100000 \
-  --policy.push_to_hub=true --policy.repo_id=loopwatt/loopwatt_peg_act_c100
+  --policy.use_amp=true --policy.device=cuda \
+  --policy.push_to_hub=true --policy.repo_id=loopwatt/slot_v2_act_c100 \
+  --output_dir=outputs/train/slot_v2_act_c100 --job_name=slot_v2_act_c100 \
+  --batch_size=64 --num_workers=16 \
+  --steps=100000 --save_freq=10000 --log_freq=100 \
+  --wandb.enable=true --wandb.project=loopwatt --wandb.mode=online \
+  > slot_v2_act_c100.log 2>&1 &
 ```
+
+`save_freq=10000` rather than 5000: at 200k steps that is 20 checkpoints instead of 40, and DP
+checkpoints are not small. If the pod might be reclaimed, drop it back to 5000.
 
 Keep `crop_shape=[432,576]` on the DP run: the TensorRT engine and the whole power grid were built
 at that shape, and changing it invalidates both.
 
-## What this does not fix
+The dataset is **private** — people move through the background of the front camera. You need to be
+in the `loopwatt` org, or `hf auth login` with a read token that has access, before `lerobot-train`
+can resolve the `repo_id`.
 
-If the socket and the peg are both yellow on tan cardboard, and the task needs a ~90 degree wrist
-reorientation on a 5-DOF SO-100, those remain difficulty drivers regardless of training. Treat the
-scene work as a parallel track, not a prerequisite — see the trial log for what to change and in
-what order.
+## What the scene change already fixed, and what it did not
+
+The v1 brief listed three difficulty drivers that training could not touch. Two are gone in
+`loopwatt_slot_v2_full`:
+
+- **Blind final alignment.** v1 carried a through-hole block *over* a thin peg, so the block
+  occluded the target at exactly the moment precision was needed. v2 carries the peg to a slot in a
+  vertical plate, and the wrist camera sees the grasped peg and the slot in the same frame — visible
+  in the ep002 contact sheet at 33%.
+- **Contrast.** Yellow block against the red plate, both against the mat, rather than yellow on tan.
+
+What remains:
+
+- **The ~90 degree wrist reorientation on a 5-DOF SO-100** is unchanged. It is intrinsic to the arm,
+  not the scene.
+- **Positional coverage is narrow by design.** 76 episodes vary the block's start across the marked
+  band with the plate fixed, which buys density over a modest region rather than thin coverage of
+  the whole board. A policy from this data should not be expected to generalise to a moved plate.
+- **One episode is from a separate session.** Episode 0 was recorded at 22:30 before an empty-buffer
+  crash ended that run (right arrow fired twice; `lerobot_record.py:552` calls `save_episode()`
+  unconditionally); episodes 1-75 are the resumed session. Same fixture, same locked exposure, so it
+  is sound — noted only because the episode boundary is also a session boundary.
