@@ -1,0 +1,9 @@
+policy,device,host,k,steps_run,lat_med_ms,lat_p90_ms,enc_med_ms
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,1,1,48.29,60.38,21.02
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,2,2,75.03,77.31,21.02
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,4,4,126.72,127.41,21.02
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,8,8,235.51,244.65,21.02
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,16,16,442.76,462.13,21.02
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,32,32,888.77,907.62,21.02
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,64,64,1737.17,1758.49,21.02
+loopwatt/loopwatt_peg_diffusion_h64,mps,Mikuls-MacBook-Pro-4684.local,100,100,2730.6,2881.03,21.02
