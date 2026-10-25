@@ -34,10 +34,38 @@ episode, all of them anchored in the last second of the demo. That is the releas
 
 This matches the observed behaviour exactly: pick and approach are clean, mating fails.
 
-**Fix (do both):**
-- `--policy.drop_n_last_frames=47` for horizon 64 (64 - 16 - 2 + 1), or `15` if you stay at horizon 32.
-- `--policy.do_mask_loss_for_padding=true` — this makes the result correct regardless of whether the
-  arithmetic above is right, so it is worth setting even with the first fix in place.
+### The formula does not eliminate padding, and this is the part to get right
+
+`drop_n_last_frames` alone cannot fix this, and it is worth being precise because it is easy to set
+the number and assume the job is done.
+
+`action_delta_indices` is `range(1 - n_obs_steps, 1 - n_obs_steps + horizon)`
+(`configuration_diffusion.py:255`), so a sample at index `i` needs actions out to
+`i + horizon - n_obs_steps`. `EpisodeAwareSampler` keeps `i <= to - drop_n_last_frames - 1`
+(`sampler.py:87`). Padding is eliminated only when
+
+    drop_n_last_frames >= horizon - n_obs_steps
+
+which is **30** at horizon 32 and **62** at horizon 64. The shipped formula
+`horizon - n_action_steps - n_obs_steps + 1` gives 15 and 47. The gap is
+`n_action_steps - 1 = 15` either way, independent of horizon: **15 padded windows per episode
+survive any correct value of `drop_n_last_frames`**, and they are the 15 anchored closest to the
+end of the episode — the release-and-insert phase.
+
+That is what upstream's comment on line 116 actually says: it "avoids excessive padding", not all of
+it. The original is not trying to eliminate padding, it is trying to keep enough training windows to
+be worth sampling.
+
+So `do_mask_loss_for_padding` is not a safety net on the arithmetic. It is **the** fix; the
+`drop_n_last_frames` correction only reduces how much it has to mask.
+
+**Fix (do both, and the second one is the load-bearing one):**
+- `--policy.do_mask_loss_for_padding=true`. Without it, no value of `drop_n_last_frames` stops DP
+  regressing copy-held padding at the insertion phase.
+- `--policy.drop_n_last_frames=47` for horizon 64 (64 - 16 - 2 + 1), or `15` if you stay at horizon
+  32. Raising it to the full 62 / 30 would eliminate padding outright, but it also throws away every
+  window anchored in the last two seconds, which is the phase we most need represented. Keep the
+  formula's value and mask the loss.
 
 ## Bug 2 — ACT was configured as if it were a Diffusion Policy
 
@@ -66,9 +94,17 @@ barely fit T_a=16; at 100 we get T_a=32 with room to spare.
 
 ## Commands
 
+RunPod setup. Pin LeRobot rather than taking latest: every line number and default in this brief is
+0.6.2, and `-U` can move a default under you.
+
 ```bash
-# Diffusion — horizon 64 so T_a=32 is reachable, padding fixed, 4x the steps
-lerobot-train \
+pip install -U "lerobot[all]==0.6.2" && hf auth login   # needs loopwatt org read access
+cd /workspace
+```
+
+```bash
+# Diffusion -- horizon 64 so T_a=32 is reachable, padding masked, 200k steps
+nohup lerobot-train \
   --dataset.repo_id=loopwatt/loopwatt_slot_v2_full \
   --policy.type=diffusion \
   --policy.horizon=64 \
@@ -79,18 +115,31 @@ lerobot-train \
   --policy.noise_scheduler_type=DDIM \
   --policy.num_inference_steps=16 \
   --policy.crop_shape="[432,576]" \
-  --steps=200000 \
-  --policy.push_to_hub=true --policy.repo_id=loopwatt/slot_v2_diffusion_h64
+  --policy.use_amp=true --policy.device=cuda \
+  --policy.push_to_hub=true --policy.repo_id=loopwatt/slot_v2_diffusion_h64 \
+  --output_dir=outputs/train/slot_v2_diffusion_h64 --job_name=slot_v2_diffusion_h64 \
+  --batch_size=64 --num_workers=16 \
+  --steps=200000 --save_freq=10000 --log_freq=100 \
+  --wandb.enable=true --wandb.project=loopwatt --wandb.mode=online \
+  > slot_v2_diffusion_h64.log 2>&1 &
 
-# ACT — native chunk size, 2x the steps
-lerobot-train \
+# ACT -- native chunk size, 100k steps
+nohup lerobot-train \
   --dataset.repo_id=loopwatt/loopwatt_slot_v2_full \
   --policy.type=act \
   --policy.chunk_size=100 \
   --policy.n_action_steps=16 \
-  --steps=100000 \
-  --policy.push_to_hub=true --policy.repo_id=loopwatt/slot_v2_act_c100
+  --policy.use_amp=true --policy.device=cuda \
+  --policy.push_to_hub=true --policy.repo_id=loopwatt/slot_v2_act_c100 \
+  --output_dir=outputs/train/slot_v2_act_c100 --job_name=slot_v2_act_c100 \
+  --batch_size=64 --num_workers=16 \
+  --steps=100000 --save_freq=10000 --log_freq=100 \
+  --wandb.enable=true --wandb.project=loopwatt --wandb.mode=online \
+  > slot_v2_act_c100.log 2>&1 &
 ```
+
+`save_freq=10000` rather than 5000: at 200k steps that is 20 checkpoints instead of 40, and DP
+checkpoints are not small. If the pod might be reclaimed, drop it back to 5000.
 
 Keep `crop_shape=[432,576]` on the DP run: the TensorRT engine and the whole power grid were built
 at that shape, and changing it invalidates both.
