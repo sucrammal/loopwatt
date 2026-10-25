@@ -32,6 +32,31 @@ def to_uint8_hwc(frame) -> np.ndarray:
     return a
 
 
+def episode_bounds(ds, ep: int) -> tuple[int, int]:
+    """First and last-plus-one global frame index of an episode.
+
+    LeRobot has moved this around between versions: older builds expose
+    ``ds.episode_data_index["from"|"to"]``, newer ones put ``dataset_from_index`` /
+    ``dataset_to_index`` columns on ``ds.meta.episodes``. Try both, then fall back to summing
+    lengths, so this keeps working on the board and on the Mac.
+    """
+    idx = getattr(ds, "episode_data_index", None)
+    if idx is not None:
+        return int(idx["from"][ep]), int(idx["to"][ep])
+
+    eps = getattr(ds.meta, "episodes", None)
+    if eps is not None:
+        cols = getattr(eps, "column_names", [])
+        if "dataset_from_index" in cols and "dataset_to_index" in cols:
+            return int(eps["dataset_from_index"][ep]), int(eps["dataset_to_index"][ep])
+        if "length" in cols:
+            lengths = list(eps["length"])
+            lo = sum(lengths[:ep])
+            return lo, lo + lengths[ep]
+
+    raise RuntimeError("cannot locate episode boundaries in this LeRobot version")
+
+
 def luma(img: np.ndarray) -> float:
     return float(0.299 * img[..., 0].mean() + 0.587 * img[..., 1].mean() + 0.114 * img[..., 2].mean())
 
@@ -59,8 +84,7 @@ def main() -> None:
 
     n_show = min(args.episodes, meta.total_episodes)
     for ep in range(n_show):
-        lo = ds.episode_data_index["from"][ep].item()
-        hi = ds.episode_data_index["to"][ep].item()
+        lo, hi = episode_bounds(ds, ep)
         n = hi - lo
         picks = [lo, lo + n // 3, lo + 2 * n // 3, hi - 1]
 
