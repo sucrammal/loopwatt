@@ -122,6 +122,12 @@ class AsyncChunkInferenceConfig(InferenceEngineConfig):
     # T_a: how many actions are committed from each chunk before the next one replaces it.
     # 0 means the checkpoint's own n_action_steps.
     execution_horizon: int = 0
+    # Extra ticks of buffer to keep in hand when deciding to re-plan. On the AGX at TensorRT K=16
+    # the buffer bottomed out at 0-1 actions with no margin, surviving only because the latency
+    # spread was 10 ms; one thermal event or camera hiccup would have starved it. Each tick of
+    # margin re-plans slightly sooner, which costs inferences (and so energy) and makes actions
+    # slightly fresher.
+    safety_margin: int = 2
     # Where to write the per-chunk trace. Empty means no CSV.
     metrics_path: str = ""
 
@@ -141,6 +147,7 @@ class AsyncChunkInferenceEngine(InferenceEngine):
         robot_type: str,
         fps: float = 30.0,
         execution_horizon: int = 0,
+        safety_margin: int = 2,
         metrics_path: str = "",
     ) -> None:
         super().__init__(task=task)
@@ -154,6 +161,7 @@ class AsyncChunkInferenceEngine(InferenceEngine):
         self._fps = float(fps)
         self._dt = 1.0 / self._fps
         self._metrics_path = metrics_path
+        self._margin = max(0, int(safety_margin))
 
         cfg = policy.config
         self._t_a = int(execution_horizon) or int(getattr(cfg, "n_action_steps", 1) or 1)
@@ -181,7 +189,9 @@ class AsyncChunkInferenceEngine(InferenceEngine):
         self._starved_startup = 0
         self._has_popped = False
         self._min_depth: int | None = None
-        self._d_est = 1
+        # Recent inference delays. The trigger uses the worst of them, not the last one: a single
+        # fast chunk must not talk the engine into cutting its margin.
+        self._recent_d: deque = deque(maxlen=8)
 
         logger.info(
             "AsyncChunkInferenceEngine: T_a=%d, chunk=%d, fps=%.1f, device=%s",
@@ -326,9 +336,9 @@ class AsyncChunkInferenceEngine(InferenceEngine):
             with self._lock:
                 depth = len(self._buf)
             # Re-plan so the next chunk lands as the buffer drains: start when the actions left
-            # cover roughly the inference, plus a tick of margin. Triggering earlier only makes
+            # cover the worst recent inference, plus the margin. Triggering earlier only makes
             # actions fresher; later costs stalled ticks.
-            if depth > self._d_est + 1:
+            if depth > self._trigger_depth():
                 self._wait()
                 continue
 
@@ -348,7 +358,7 @@ class AsyncChunkInferenceEngine(InferenceEngine):
             now = time.perf_counter()
             latency = now - obs_t
             d = math.ceil(latency / self._dt)
-            self._d_est = max(1, d)
+            self._recent_d.append(d)
 
             # Discard the actions whose ticks elapsed while the policy was thinking, then REPLACE
             # the buffer. Appending instead would queue this chunk behind a stale one and the
@@ -374,6 +384,11 @@ class AsyncChunkInferenceEngine(InferenceEngine):
                     len(chunk),
                     latency * 1e3,
                 )
+
+    def _trigger_depth(self) -> int:
+        """Buffer depth at which to start the next chunk, capped so it cannot exceed T_a."""
+        d = max(self._recent_d) if self._recent_d else 1
+        return min(self._t_a - 1, d + self._margin)
 
     def _wait(self) -> None:
         self._wake.clear()
@@ -474,6 +489,7 @@ def install() -> None:
             robot_type=kw["robot_wrapper"].robot_type,
             fps=kw.get("fps", 30.0),
             execution_horizon=config.execution_horizon,
+            safety_margin=config.safety_margin,
             metrics_path=config.metrics_path,
         )
 
@@ -547,7 +563,11 @@ def _build(kind, policy, pre, post, cfg, args, state_dim):
     if kind == "sync":
         return SyncInferenceEngine(**common)
     return AsyncChunkInferenceEngine(
-        **common, fps=args.fps, execution_horizon=args.execution_horizon, metrics_path=args.metrics
+        **common,
+        fps=args.fps,
+        execution_horizon=args.execution_horizon,
+        safety_margin=args.safety_margin,
+        metrics_path=args.metrics,
     )
 
 
@@ -664,6 +684,7 @@ def main() -> None:
     p.add_argument("--fps", type=float, default=30.0)
     p.add_argument("--ticks", type=int, default=300)
     p.add_argument("--execution-horizon", type=int, default=0, help="T_a; 0 = n_action_steps")
+    p.add_argument("--safety-margin", type=int, default=2, help="spare ticks kept before re-planning")
     p.add_argument("--mode", default="both", choices=["both", "async", "sync"])
     p.add_argument("--selftest", action="store_true", help="correctness only, then exit")
     p.add_argument("--trt-engine-dir", default="")
