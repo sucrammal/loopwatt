@@ -10,11 +10,14 @@
 #
 # Nothing is pushed to the Hub: push_to_hub=false, because no HF token is kept on this board. The
 # dataset lands in ~/.cache/huggingface/lerobot/<repo_id> and gets pushed from the Mac later.
+#
+# no_stamp=true matters: without it lerobot-record appends a timestamp to the repo_id, so every
+# invocation starts a fresh dataset and RESUME has nothing to resume into.
 set -euo pipefail
 
 REPO_ID=${REPO_ID:-loopwatt/loopwatt_slot_v2}
 EPISODES=${EPISODES:-3}
-EPISODE_S=${EPISODE_S:-25}
+EPISODE_S=${EPISODE_S:-35}
 RESET_S=${RESET_S:-12}
 RESUME=${RESUME:-false}
 TASK=${TASK:-"Pick up the yellow block and insert it into the slot"}
@@ -46,6 +49,9 @@ echo "repo_id   $REPO_ID   (local only, push_to_hub=false)"
 echo "episodes  $EPISODES x ${EPISODE_S}s, ${RESET_S}s reset, resume=$RESUME"
 echo "task      $TASK"
 echo
+echo "end each episode with the right arrow the moment the block seats -- the time limit is"
+echo "generous so a slow demo is never truncated, not so episodes trail after the insertion."
+echo
 echo "during recording:  right arrow = end episode early    left arrow = redo last episode"
 echo "                   escape      = stop the session"
 echo
@@ -64,6 +70,7 @@ exec "$VENV/bin/lerobot-record" \
   --dataset.num_episodes="$EPISODES" \
   --dataset.episode_time_s="$EPISODE_S" \
   --dataset.reset_time_s="$RESET_S" \
+  --dataset.no_stamp=true \
   --dataset.push_to_hub=false \
   --resume="$RESUME" \
   --display_data=false \
