@@ -58,9 +58,25 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from lerobot.policies.utils import prepare_observation_for_inference  # noqa: E402
-from lerobot.rollout.inference.base import InferenceEngine  # noqa: E402
-from lerobot.rollout.inference.factory import InferenceEngineConfig  # noqa: E402
 from lerobot.utils.robot_utils import precise_sleep  # noqa: E402
+
+# LeRobot moved the inference engines between the version pinned in ~/lw310 on the Jetson (top-level
+# `lerobot.inference`) and the newer checkout this was developed against (`lerobot.rollout.
+# inference`). The contract is identical in both -- the same five abstract members, the same
+# SyncInferenceEngine signature, and the same create_inference_engine call site -- so support both
+# layouts rather than pinning the repo to one. The older layout also routes get_action through
+# inference/dispatch.py, whose extra hooks (dispatch_allowed, acknowledge_hold, record_dispatch)
+# all have permissive defaults on the base class, so nothing here has to implement them.
+try:
+    from lerobot.rollout.inference.base import InferenceEngine  # noqa: E402
+    from lerobot.rollout.inference.factory import InferenceEngineConfig  # noqa: E402
+    from lerobot.rollout.inference.sync import SyncInferenceEngine  # noqa: E402
+except ModuleNotFoundError:  # pragma: no cover - depends on the installed LeRobot
+    from lerobot.inference import (  # noqa: E402
+        InferenceEngine,
+        InferenceEngineConfig,
+        SyncInferenceEngine,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -481,9 +497,6 @@ def main() -> None:
         f"K={getattr(cfg, 'num_inference_steps', None)}  state={state_dim}  "
         f"cams={len(cams)} at {h}x{w}  device={args.device}"
     )
-
-    # Warm up CUDA kernels; the first inference is not representative of anything.
-    from lerobot.rollout.inference.sync import SyncInferenceEngine
 
     def build(kind):
         common = dict(
