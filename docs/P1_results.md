@@ -36,6 +36,57 @@ Correcting `drop_n_last_frames` alone does **not** fix it; see
 So the retrain is the main lever on G5, and no runtime knob is expected to close a 30% -> 60% gap by
 itself.
 
+## Offline quality profile: K is nearly free, delay and dataset size are not
+
+`analysis/k_sweep.py` replays recorded demos through `loopwatt/loopwatt_peg_diffusion_h64`, swapping
+DDIM in at K in {4, 8, 16, 32} against DDIM-100 as the reference, every K starting from the same
+initial noise. Unlike the v1 sweep this one has a **true held-out set**: that checkpoint's
+`train_config.json` lists 60 episodes, excluding exactly {4, 17, 30, 43, 56}, which are the episodes
+the sweep evaluates. `results/k_sweep_h64*.csv`.
+
+Normalized mean absolute action error vs the recorded demo, at d=0, T_a=16:
+
+| | K=4 | K=8 | K=16 | K=32 | K=100 |
+|---|---|---|---|---|---|
+| held-out {4,17,30,43,56} | 0.1482 | 0.1473 | 0.1471 | 0.1471 | 0.1472 |
+| training {5,18,31,44,57} | 0.0518 | — | 0.0461 | — | 0.0470 |
+
+**K barely matters.** Going from K=4 to K=32 — 8x the denoising compute — improves action error by
+0.7% on held-out episodes. Denoising fidelity itself does improve as expected (`denn` falls 0.025 ->
+0.004), so the sampler is working; it is just that the remaining error is policy error, not sampling
+error. **Delay is what costs:** on the same held-out episodes, d=0 -> d=5 is +21% and d=0 -> d=8 is
++32%.
+
+That pair is the central input to the controller, and it points the same way the trial blocks did:
+spend the budget on cutting `d` (the TensorRT U-Net hybrid, async execution), not on raising K. It
+also means K is a *cheap* knob to lower in non-critical phases, which is what LoopWatt wants to
+exploit — though with error this flat in K, the K axis may end up carrying less of the savings than
+the proposal assumed, and S and T_a more.
+
+**The 3.2x train/held-out gap is the bigger problem.** The policy fits episodes it trained on about
+three times better than ones it did not, and the gap is global rather than localized to the phase
+that fails:
+
+| phase | held-out | training | ratio | n |
+|---|---|---|---|---|
+| approach | 0.1533 | 0.0452 | 3.39x | 158/181 |
+| grasp | 0.1533 | 0.0706 | 2.17x | 25/25 |
+| transport | 0.1119 | 0.0381 | 2.94x | 38/55 |
+| insert | 0.1182 | 0.0296 | 3.99x | 61/73 |
+| release | 0.2203 | 0.0515 | 4.28x | 13/11 |
+| **all** | **0.1471** | **0.0461** | **3.19x** | 413/436 |
+
+Read the per-phase rows cautiously — `release` has n=13 against n=11 and `grasp` n=25 — but the
+aggregate is over 413 and 436 frames and the direction is consistent across all five phases. A
+60-episode training set is the likely binding constraint, which qualifies the retrain brief's step
+advice: more steps on this much data may deepen the overfit rather than fix the failures. Worth
+re-running this sweep against the v2 checkpoints, where the dataset is 76 episodes and the padding
+loss is masked, before concluding the config bugs were the whole story.
+
+`analysis/latency_vs_k.py` separately confirms L is affine in K (`18 + 27·K` ms, R^2 = 1.00, on an
+M3 Pro via MPS), i.e. the DDIM step count is the only thing driving inference cost. That is a Mac
+cross-check of the shape, not a Jetson number — use `results/chunk_bench.csv` for the board.
+
 ## Asynchronous execution is unavailable for both policies
 
 `lerobot-rollout --inference.type=rtc` requires `policy.supports_rtc()`, which only pi0, pi05,

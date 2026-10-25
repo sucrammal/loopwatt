@@ -119,6 +119,16 @@ One caveat on step count: `push_to_hub` fires at `lerobot_train.py:1120`, **afte
 loop. A run that is killed part-way has put nothing on the Hub, so a completed 100k run beats a
 200k one that does not finish.
 
+A second caveat, found after this brief was first written. Mikul's held-out sweep on
+`loopwatt_peg_diffusion_h64` (horizon 64, 30k steps, trained on 60 of 65 v1 episodes) shows a
+**3.2x action-error gap between training and held-out episodes**, consistent across all five phases
+(`docs/P1_results.md`). So that checkpoint was already overfitting at 30k steps on 60 episodes.
+Still go to 100k — the padding-mask fix changes what is being learned, and EMA is itself a
+regularizer, so the old curve does not transfer — but **watch the held-out loss rather than assuming
+more steps is better**, and treat 200k as something to justify from the curve, not a default. If the
+v2 runs show the same gap at 76 episodes, the dataset size is the binding constraint and no amount of
+config correction will close it.
+
 ## Commands
 
 RunPod setup. Pin LeRobot to the commit rather than a release: every line number and default in this brief is
