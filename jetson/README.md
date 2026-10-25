@@ -45,10 +45,23 @@ and the CLI dies with `'RolloutConfig' is not a module, class, method, or functi
 
 It also needs these in the env, which `setup_lw310.sh` does not yet install:
 ```bash
-ln -sfn /usr/lib/python3.10/dist-packages/cv2 ~/lw310/lib/python3.10/site-packages/cv2  # system OpenCV 4.8
-~/lw310/bin/pip install -c ~/lw310/constraints.txt feetech-servo-sdk pyserial deepdiff datasets av
+~/lw310/bin/pip install -c ~/lw310/constraints.txt opencv-python feetech-servo-sdk pyserial deepdiff datasets av
 ~/lw310/bin/python jetson/py310_fix.py
 ```
+
+**Use pip's OpenCV, not JetPack's.** Symlinking `/usr/lib/python3.10/dist-packages/cv2` into the env
+looks tempting and fails in a way that is hard to read: that build has `v4l/v4l2: NO` and only
+GStreamer, and GStreamer ignores `CAP_PROP_FRAME_WIDTH` and `CAP_PROP_FOURCC`. The camera then stays
+at its native resolution and LeRobot aborts with
+`failed to set capture_width=640 (actual_width=1920)`. The pip wheel has `v4l/v4l2: YES`.
+
+Cameras: address them by their stable `/dev/v4l/by-id/...` paths, not integer indices, which shift
+with enumeration order. `robot/camsettings.sh` has the two paths, and
+`docs/setup/camera_settings.txt` records which is `front` and which is `wrist` -- getting that pair
+backwards feeds the wrist image in as the overhead view and the policy fails every trial. Run
+`robot/camsettings.sh` before every session: exposure and white balance reset on replug and reboot,
+and unlocked auto-exposure took the overhead view to mean luma 245 of 255 against the 100 it was
+recorded at.
 These edits live in `~/lw310/src/lerobot`, so they survive reboots; only a rebuild of the env loses
 them. Folding them into `setup_lw310.sh` and regenerating `lerobot_py310.patch` is still TODO, and
 the Nano will need them too.
