@@ -512,11 +512,22 @@ def _obs_maker(cfg, seed: int = 0):
     cams = [k for k in feats if "image" in k]
     h, w = feats[cams[0]].shape[1:]
     rng = np.random.default_rng(seed)
+    # A coherent stream, not independent noise. Consecutive frames from a real camera are nearly
+    # identical, and the splice seam -- the jump between the last action of one chunk and the
+    # first of the next -- is only meaningful against observations that actually agree. Under
+    # independent noise every chunk is an unrelated trajectory and the seam measures nothing.
+    base_state = rng.standard_normal(state_dim).astype("float32")
+    base_img = rng.integers(40, 215, (h, w, 3), dtype=np.uint8)
+    step = {"i": 0}
 
     def make():
-        obs = {state_key: rng.standard_normal(state_dim).astype("float32")}
+        step["i"] += 1
+        t = step["i"] * 0.01
+        obs = {state_key: (base_state + t).astype("float32")}
+        jitter = rng.integers(-3, 4, (h, w, 3), dtype=np.int16)  # sensor noise, not a new scene
+        frame = np.clip(base_img.astype(np.int16) + jitter, 0, 255).astype(np.uint8)
         for c in cams:
-            obs[c] = rng.integers(0, 255, (h, w, 3), dtype=np.uint8)
+            obs[c] = frame
         return obs
 
     return make, state_dim, cams, (h, w)
