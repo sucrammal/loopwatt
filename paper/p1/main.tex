@@ -88,8 +88,11 @@ gripper- and speed-based phase detector. Cutting $K$ from 16 to 4 changes the ac
 (normalized MAE against $K{=}100$), about 10$\times$ less than the policy's own error against the
 demonstrations (0.147). Delay matters more: executing a chunk 5 steps late raises error 21\%
 overall, 17--23\% in every phase except transport, where it is 13\%
-(Fig.~\ref{fig:delay}). So for this policy the per-phase tradeoff lives in $T_a$ and $S$ more than in
-$K$, which we will recheck on the retrained policy.
+(Fig.~\ref{fig:delay}). An early sweep on training episodes suggested $K$ mattered in grasp (about
+10\% lower error at $K{=}16$ than $K{=}4$), but on held-out episodes the gap is under 1\%, so we do
+not count it as a finding. Release has the highest error in every condition (0.22 vs.\ about 0.15
+elsewhere), consistent with the padding bug described below. So for this policy the per-phase
+tradeoff lives in $T_a$ and $S$ more than in $K$, which we will recheck on the retrained policy.
 
 \begin{figure}[t]
 \centering
@@ -152,8 +155,9 @@ report staleness directly.
 
 \section{Implementation and Infrastructure Progress}
 \textbf{Working.} The board runs two Python environments (a GPU PyTorch build for inference and a
-patched LeRobot for the arm). \texttt{bench/} holds the chunk benchmark that produced the 331-point
-grid and a power-state script that pins mode and GPU clock without \texttt{jetson\_clocks}.
+patched LeRobot for the arm). \texttt{bench/} holds the chunk benchmark that produced the 424-point
+grid, a power-state script that pins mode, GPU clock and memory-clock cap without
+\texttt{jetson\_clocks}, and the switching benchmark.
 \texttt{export/} builds the TensorRT engines and checks them against PyTorch (passed: the
 TensorRT-vs-PyTorch action difference is under 10\% of the $K{=}16$ vs $K{=}4$ difference).
 \texttt{runtime/} has the async engine with a self-test that requires bit-identical actions to the
