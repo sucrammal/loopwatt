@@ -53,9 +53,29 @@ TensorRT 8.6.2), `~/lw_vla/src/lerobot` is a copy of lw310's patched LeRobot, pl
 `tokenizers`, `accelerate`, `num2words` installed `--no-deps`. One local edit: transformers'
 `import_utils.py` lines 148/150 compare against `2.4.0a0` so it accepts NVIDIA's `2.4.0a0` build.
 
+## Power-state sweep with the TensorRT expert (K=10, 2 cams)
+
+| state | PyTorch time (ms) | PyTorch energy (J) | TensorRT time (ms) | TensorRT energy (J) |
+|---|---|---|---|---|
+| MAXN 1300 MHz | 587 | 10.03 | 158 | 4.19 |
+| MAXN 1020 MHz | 607 | 9.20 | 173 | 3.79 |
+| MAXN 816 MHz | 582 | 8.48 | 184 | **3.65** |
+| MAXN 612 MHz | 592 | **7.98** | 225 | 3.78 |
+| MAXN 408 MHz | 651 | 8.20 | 298 | 4.25 |
+| MAXN 306 MHz | 679 | 8.38 | 369 | 4.89 |
+| MODE_50W 816 MHz | 811 | 9.89 | 221 | 3.82 |
+| MAXN 1300, EMC cap 2133 | 603 | 9.77 | 173 | 4.23 |
+| MAXN 1300, EMC cap 665 | 641 | 10.12 | 289 | 5.63 |
+
+- With TensorRT the chunk is GPU-bound: time now scales with the GPU clock (158 ms at 1300 MHz, 369 ms at 306).
+- **The energy-optimal GPU clock moves with the software:** 612 MHz for stock PyTorch, 816 MHz with
+  TensorRT (`smolvla_gpu_clock.png`). Same model, same board, different best setting.
+- Best vs best: 3.65 J (TensorRT @ 816) vs 7.98 J (PyTorch @ 612), -54 %. Vs running stock at full clock
+  (10.03 J), -64 %.
+- MODE_50W no longer hurts much (the CPU is not the bottleneck any more), and the memory clock now matters:
+  capping it at 665 MHz costs +84 % time and +34 % energy.
+
 ## Next
 
-- Pinned-clock sweep with the TensorRT engine: `~/lw_vla_sweep.sh trt` (or double-click
-  `jetson/start_vla_sweep_trt.command`), one sudo password.
 - TensorRT for the VLM prefix (vision encoder + 16 text layers) would cut the remaining ~100 ms.
 - Fine-tune on `loopwatt_slot_v2_full` and run arm trials.
