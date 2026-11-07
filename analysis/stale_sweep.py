@@ -53,6 +53,8 @@ def main():
     p.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cuda")
     p.add_argument("--out", default="results/stale_sweep_h64.csv")
     p.add_argument("--max-batches", type=int, default=0)
+    p.add_argument("--release-margin", type=float, default=None,
+                   help="phase labels: release = holding gripper level + margin (v2 slot scene: 6)")
     a = p.parse_args()
     dev = torch.device(a.device)
 
@@ -76,7 +78,7 @@ def main():
         m = ep == e
         o = np.argsort(fr[m])
         last_frame[e] = int(fr[m].max())
-        for f, lab in zip(fr[m][o], label_phases(st[m][o], meta.fps), strict=True):
+        for f, lab in zip(fr[m][o], label_phases(st[m][o], meta.fps, release_margin=a.release_margin), strict=True):
             phase_of[(e, int(f))] = lab
     # anchor frames: every stride-th frame whose t+dmax (and a full future window) stays in the episode
     rows = [i for i in range(len(ds)) if fr[i] % a.stride == 0 and fr[i] + dmax + tamax <= last_frame[ep[i]]]
