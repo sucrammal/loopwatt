@@ -108,10 +108,23 @@ cur=$(cat "$GPU/cur_freq")
 [ "$cur" = "$target" ] || echo "WARNING: cur_freq is $cur, wanted $target (thermal or power cap?)" >&2
 
 # 4. Memory clock, only when EMC_MHZ asks for it (test #3).
+# EMC_LOCKED records whether the lock actually took, because it is what decides the tag suffix: a
+# point tagged _emccapNNNN must really have been measured at NNNN MHz, or the row is mislabelled.
+EMC_LOCKED=
 if [ -n "$EMC_MHZ" ]; then
   if [ -w "$EMC/mrq_rate_locked" ] && [ -w "$EMC/rate" ]; then
     echo 1 > "$EMC/mrq_rate_locked"
     echo $((EMC_MHZ * 1000000)) > "$EMC/rate"
+    # Read the rate back. bpmp silently rounds to the nearest supported EMC step, so a request
+    # and a tag are not evidence the memory actually ran there; the read-back is.
+    got=$(emc_rate)
+    if [ "$got" = "$EMC_MHZ" ]; then
+      EMC_LOCKED=1
+    else
+      echo "WARNING: asked EMC for ${EMC_MHZ}MHz, bpmp reports ${got}MHz; tagging as _emccap${got}" >&2
+      EMC_MHZ=$got
+      EMC_LOCKED=1
+    fi
   else
     echo "WARNING: EMC_MHZ=$EMC_MHZ but $EMC is not writable (mount debugfs as root?)" >&2
   fi
@@ -123,5 +136,9 @@ echo "$FAN_PWM" > "$FAN" 2>/dev/null || echo "WARNING: could not pin the fan at 
 
 mhz=$((target / 1000000))
 tag="${name}_gpu${mhz}"
+# The EMC cap has to be in the tag. Without it an EMC-capped point collides with the uncapped point
+# at the same mode and clock, and run_grid.sh's SKIP_DONE then skips the whole memory sweep as
+# already measured -- which is exactly what happened on the 2026-11-12 run, silently.
+if [ -n "$EMC_LOCKED" ]; then tag="${tag}_emccap${EMC_MHZ}"; fi
 echo "$tag"                          # stdout: the --tag for chunk_bench.py
 echo "state: mode=$MODE ($name)  gpu=${mhz}MHz (cap $((cap / 1000000)))  emc=$(emc_rate)MHz  fan_pwm=$(cat "$FAN" 2>/dev/null)" >&2

@@ -46,12 +46,20 @@ SHAPE="--horizon 64 --resize 0 0 --crop-shape 432 576"
 # whichever clock is the last one inside its step. 714 and 510 are the gaps that matter -- 714 sits
 # between the K=16 floor (816) and the first clock that tips d from 3 to 4 (612), and 510 does the
 # same for K=4 between 612 and 408. Already-measured states are skipped by SKIP_DONE.
+# GRID_STATES overrides the list, semicolon separated, same "mode:clocks" syntax -- used by
+# bench/run_overnight.sh to replicate just the bottom of the ladder, where the power curve
+# flattens to inside a single run's resolution and one measurement per point cannot settle it:
+#   SKIP_DONE=0 GRID_STATES="0:612 510 408 306;3:612 510 408 306" bash bench/run_grid.sh tensorrt
+if [ -n "${GRID_STATES:-}" ]; then
+  IFS=';' read -ra STATES <<< "$GRID_STATES"
+else
 STATES=(
   "0:max 1224 1122 1020 918 816 714 612 510 408 306"
   "3:816 714 612 510 408 306"
   "2:612 510 408 306"
   "1:408 306"
 )
+fi
 PT_KS=${PT_KS:-"4 8 16"}      # PyTorch K=32 is ~1.3 s even at MAXN, so it stalls every cell
 TRT_KS=${TRT_KS:-"4 8 16 32"}
 
@@ -65,7 +73,7 @@ cleanup() {
   sudo -n bash bench/set_power_state.sh restore 2>/dev/null ||
     echo "WARNING: could not restore the power state; run 'sudo bash bench/set_power_state.sh restore'"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT INT TERM HUP   # HUP too: an unattended run must restore the board if the SSH session drops
 
 SKIPPED=""
 
@@ -92,10 +100,20 @@ run_point() {   # run_point <mode> <mhz> <engine>
   fi
   # Resume: a state already measured at THIS shape is skipped, so an interrupted grid can be
   # restarted without redoing an hour of work. SKIP_DONE=0 forces a re-measure.
-  if [ "${SKIP_DONE:-1}" = 1 ] && [ -f "$OUT" ] &&
-     awk -F, -v t="$tag" -v e="$ename" '$2==t && $3==e && $8=="none_crop432x576"{f=1} END{exit !f}' "$OUT"; then
-    echo "=== $tag  $engine: already in $OUT, skipping ==="
-    return 0
+  #
+  # "Measured" means every (K, T_a) duty cell is present, not merely that the tag appears. The
+  # cheaper test -- does any row carry this tag -- marks a point done the moment its first cell
+  # lands, so a point interrupted part-way through its K sweep would be skipped forever after.
+  # That matters most for an unattended run, which is exactly when nobody is watching for it.
+  want=$(( $(echo $ks | wc -w) * 3 ))        # K values x T_a in {8, 16, 32}
+  if [ "${SKIP_DONE:-1}" = 1 ] && [ -f "$OUT" ]; then
+    have=$(awk -F, -v t="$tag" -v e="$ename" \
+      '$2==t && $3==e && $8=="none_crop432x576" && $11=="duty"{n++} END{print n+0}' "$OUT")
+    if [ "$have" -ge "$want" ]; then
+      echo "=== $tag  $engine: already in $OUT ($have/$want cells), skipping ==="
+      return 0
+    fi
+    [ "$have" -gt 0 ] && echo "=== $tag  $engine: only $have/$want cells on file, re-measuring ==="
   fi
   echo "=== $tag  $engine  K=$ks ==="
   flock "$LOCK" python bench/chunk_bench.py --device cuda --tag "$tag" \
