@@ -115,7 +115,16 @@ if [ -n "$EMC_MHZ" ]; then
   if [ -w "$EMC/mrq_rate_locked" ] && [ -w "$EMC/rate" ]; then
     echo 1 > "$EMC/mrq_rate_locked"
     echo $((EMC_MHZ * 1000000)) > "$EMC/rate"
-    EMC_LOCKED=1
+    # Read the rate back. bpmp silently rounds to the nearest supported EMC step, so a request
+    # and a tag are not evidence the memory actually ran there; the read-back is.
+    got=$(emc_rate)
+    if [ "$got" = "$EMC_MHZ" ]; then
+      EMC_LOCKED=1
+    else
+      echo "WARNING: asked EMC for ${EMC_MHZ}MHz, bpmp reports ${got}MHz; tagging as _emccap${got}" >&2
+      EMC_MHZ=$got
+      EMC_LOCKED=1
+    fi
   else
     echo "WARNING: EMC_MHZ=$EMC_MHZ but $EMC is not writable (mount debugfs as root?)" >&2
   fi
