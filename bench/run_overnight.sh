@@ -123,16 +123,22 @@ before=$(wc -l < "$OUT")
   sudo -n nvpmodel -q 2>&1 | tr '\n' ' '; echo
   echo "rows in $OUT at start: $before"
 
-  for emc in 2133 665; do
-    echo; echo "######## phase: memory capped to ${emc} MHz ########"; date
-    EMC_MHZ="$emc" bash bench/run_grid.sh tensorrt
-    echo "-> exit $?, rows now $(wc -l < "$OUT")"
-  done
-
+  # Replicates first, EMC second. The EMC cap is not currently taking on this kernel (see
+  # bench/emc_probe.sh); set_power_state.sh now stops the moment the read-back disagrees, so a
+  # broken EMC phase costs seconds rather than the night -- but only if the work that definitely
+  # pays is already behind us.
   for pass in $(seq 1 "$REPL_PASSES"); do
     echo; echo "######## phase: replicate of the bottom four clocks, pass $pass/$REPL_PASSES ########"; date
     SKIP_DONE=0 GRID_STATES="$REPL_STATES" bash bench/run_grid.sh tensorrt
     echo "-> exit $?, rows now $(wc -l < "$OUT")"
+  done
+
+  for emc in 2133 665; do
+    echo; echo "######## phase: memory capped to ${emc} MHz ########"; date
+    EMC_MHZ="$emc" bash bench/run_grid.sh tensorrt
+    rc=$?
+    echo "-> exit $rc, rows now $(wc -l < "$OUT")"
+    [ "$rc" = 0 ] || echo "   (EMC cap refused; run 'sudo bash bench/emc_probe.sh' in the morning)"
   done
 
   echo; echo "######## restoring the board ########"

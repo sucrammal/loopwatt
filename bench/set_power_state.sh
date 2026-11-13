@@ -121,9 +121,12 @@ if [ -n "$EMC_MHZ" ]; then
     if [ "$got" = "$EMC_MHZ" ]; then
       EMC_LOCKED=1
     else
-      echo "WARNING: asked EMC for ${EMC_MHZ}MHz, bpmp reports ${got}MHz; tagging as _emccap${got}" >&2
-      EMC_MHZ=$got
-      EMC_LOCKED=1
+      # Hard stop rather than relabel. Tagging the point with the rate we actually got turns an
+      # EMC sweep into a slow duplicate of the uncapped grid -- hours of board time measuring
+      # something already on file. If the cap did not take, nothing downstream is worth having.
+      echo "ERROR: asked EMC for ${EMC_MHZ}MHz, bpmp reports ${got}MHz -- the cap did not take." >&2
+      echo "       run 'sudo bash bench/emc_probe.sh' to find which node this kernel honours." >&2
+      exit 1
     fi
   else
     echo "WARNING: EMC_MHZ=$EMC_MHZ but $EMC is not writable (mount debugfs as root?)" >&2
