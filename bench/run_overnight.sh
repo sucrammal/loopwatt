@@ -6,9 +6,16 @@
 #   ssh jetson-agx
 #   cd ~/loopwatt && source ~/lw310/bin/activate
 #   PLAN=1 bash bench/run_overnight.sh        # list what would run; touches nothing
-#   sudo -v                                   # password once, in this shell
-#   tmux new -s grid 'bash bench/run_overnight.sh'
+#
+#   tmux new -s grid                          # open the session FIRST, then work inside it
+#     cd ~/loopwatt && source ~/lw310/bin/activate
+#     bash bench/run_overnight.sh             # it asks for your sudo password here
 #   # ctrl-b then d to detach, then close the laptop.  Back in:  tmux attach -t grid
+#
+# Open tmux before anything else, rather than `tmux new -s grid '...'`. sudo's timestamp belongs
+# to the terminal it was typed on, so a credential cached in the SSH shell is not valid in the
+# tmux pane; and if the script does exit early, a tmux session started around a command closes
+# with the reason still on it.
 #
 # tmux is what makes it unattended: the sweep is a child of the tmux server rather than of the
 # SSH session, so a dropped connection cannot SIGHUP it. nohup would survive too, but then there
@@ -73,17 +80,42 @@ if [ "${PLAN:-0}" = 1 ]; then plan; exit 0; fi
 # lock, so they would re-pin the clock under each other and every number from both would be junk.
 busy=$(pgrep -f 'bench/(run_grid|chunk_bench)' | grep -v "^$$\$" | head -1)
 if [ -n "$busy" ]; then
-  echo "a grid is already running (pid $busy):" >&2
-  ps -o pid=,etime=,args= -p "$busy" >&2
-  echo "let it finish, or stop it with: pkill -f 'bench/(run_grid|chunk_bench)'" >&2
-  echo "then confirm the board came back: sudo bash bench/set_power_state.sh restore" >&2
+  mkdir -p logs
+  echo "a grid is already running (pid $busy):
+$(ps -o pid=,etime=,args= -p "$busy")
+let it finish, or stop it with: pkill -f 'bench/(run_grid|chunk_bench)'
+then confirm the board came back: sudo bash bench/set_power_state.sh restore" \
+    | tee -a "logs/preflight_$STAMP.log" >&2
   exit 1
 fi
 
+# Every preflight failure also goes to a file. Started as `tmux new -s grid '<cmd>'`, the pane
+# closes the instant the command exits and takes the reason with it; this is what is left.
+PRE=logs/preflight_$STAMP.log
+fail() { echo "$*" | tee -a "$PRE" >&2; echo "(also in $PRE)" >&2; exit 1; }
+
+# Activate the venv rather than insisting it was already done. A tmux pane does not reliably
+# inherit it, and losing four hours of board time to a forgotten `source` is a poor trade.
+if ! python -c 'import tensorrt, torch' 2>/dev/null; then
+  for v in "${VENV:-}" "$HOME/lw310" "$HOME/venv"; do
+    [ -n "$v" ] && [ -r "$v/bin/activate" ] && { . "$v/bin/activate"; break; }
+  done
+fi
 python -c 'import tensorrt, torch' 2>/dev/null ||
-  { echo "activate the venv first: source ~/lw310/bin/activate" >&2; exit 1; }
-sudo -n true 2>/dev/null ||
-  { echo "run 'sudo -v' first, in this same shell, or every phase stops for a password" >&2; exit 1; }
+  fail "no venv with tensorrt and torch; tried \$VENV, ~/lw310, ~/venv -- activate it and re-run"
+# sudo's timestamp is scoped to the tty (timestamp_type=tty, the default), so a `sudo -v` run in
+# the SSH shell does NOT carry into a tmux pane -- that pane is a different terminal. Rather than
+# make you remember which shell you typed it in, ask here, where the answer is always right.
+if ! sudo -n true 2>/dev/null; then
+  if [ -t 0 ]; then
+    echo "sudo needs your password once; the grid keeps the timestamp alive from then on."
+    sudo -v || fail "no sudo, no grid"
+  else
+    fail "no cached sudo credential and no terminal to ask on.
+start tmux interactively instead:  tmux new -s grid
+then inside it:  cd ~/loopwatt && bash bench/run_overnight.sh"
+  fi
+fi
 
 before=$(wc -l < "$OUT")
 {
