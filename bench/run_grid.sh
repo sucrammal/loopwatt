@@ -4,7 +4,8 @@
 #
 # Usage, from the repo root on the Jetson, with ~/lw310 active:
 #   sudo -v                       # cache the sudo timestamp; the script keeps it alive
-#   bash bench/run_grid.sh            # both engines over all 11 power states (~75 min)
+#   bash bench/run_grid.sh            # both engines over every power state
+#   EMC_MHZ=2133 bash bench/run_grid.sh tensorrt   # ...with the memory clock capped (tag: _emccap2133)
 #   bash bench/run_grid.sh tensorrt   # TensorRT only (~37 min)
 #   bash bench/run_grid.sh pytorch    # PyTorch only (~38 min)
 #
@@ -40,10 +41,15 @@ SHAPE="--horizon 64 --resize 0 0 --crop-shape 432 576"
 # a live controller can only move within mask 0 = {MAXN, 50W} x GPU clock. 30W and 15W stay in the
 # grid as static baselines; each needs its own boot, and run_grid.sh skips whichever are unreachable
 # from the mode the board came up in, then prints how to reach them.
+# Every step the board actually exposes (306 408 510 612 714 816 918 1020 1122 1224 1300.5), not a
+# subset: the error budget is a staircase in d = ceil(L/33.3ms), so the floor for a given K sits at
+# whichever clock is the last one inside its step. 714 and 510 are the gaps that matter -- 714 sits
+# between the K=16 floor (816) and the first clock that tips d from 3 to 4 (612), and 510 does the
+# same for K=4 between 612 and 408. Already-measured states are skipped by SKIP_DONE.
 STATES=(
-  "0:max 1020 816 612 408 306"
-  "3:816 408"
-  "2:612 408 306"
+  "0:max 1224 1122 1020 918 816 714 612 510 408 306"
+  "3:816 714 612 510 408 306"
+  "2:612 510 408 306"
   "1:408 306"
 )
 PT_KS=${PT_KS:-"4 8 16"}      # PyTorch K=32 is ~1.3 s even at MAXN, so it stalls every cell
@@ -66,7 +72,7 @@ SKIPPED=""
 run_point() {   # run_point <mode> <mhz> <engine>
   local mode=$1 mhz=$2 engine=$3 tag extra ks rc
   set +e
-  tag=$(sudo bash bench/set_power_state.sh "$mode" "$mhz")
+  tag=$(sudo env EMC_MHZ="${EMC_MHZ:-}" FAN_PWM="${FAN_PWM:-160}" bash bench/set_power_state.sh "$mode" "$mhz")
   rc=$?
   set -e
   if [ "$rc" = 2 ]; then                        # needs a reboot: skip, keep the grid going
