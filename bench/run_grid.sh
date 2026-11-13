@@ -20,6 +20,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ENGINES=${*:-tensorrt pytorch}
+# Validate the names. run_point treats anything that is not exactly "tensorrt" as PyTorch, so a
+# typo -- "tensorrt" missing its last letter, say -- silently runs the wrong engine for hours and
+# labels the rows pytorch. Caught the hard way on 2026-11-13.
+for e in $ENGINES; do
+  case "$e" in
+    tensorrt|pytorch) ;;
+    *) echo "unknown engine '$e'; use tensorrt, pytorch, or both" >&2; exit 1 ;;
+  esac
+done
 ENGINE_DIR=${ENGINE_DIR:-export/engines/dp_h64_crop432x576}
 OUT=${OUT:-results/chunk_bench.csv}
 BUSY_S=${BUSY_S:-12}

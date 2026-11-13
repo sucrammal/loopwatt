@@ -69,6 +69,17 @@ plan() {
 
 if [ "${PLAN:-0}" = 1 ]; then plan; exit 0; fi
 
+# Two grids at once would be worse than one: each sets the board's power state outside the GPU
+# lock, so they would re-pin the clock under each other and every number from both would be junk.
+busy=$(pgrep -f 'bench/(run_grid|chunk_bench)' | grep -v "^$$\$" | head -1)
+if [ -n "$busy" ]; then
+  echo "a grid is already running (pid $busy):" >&2
+  ps -o pid=,etime=,args= -p "$busy" >&2
+  echo "let it finish, or stop it with: pkill -f 'bench/(run_grid|chunk_bench)'" >&2
+  echo "then confirm the board came back: sudo bash bench/set_power_state.sh restore" >&2
+  exit 1
+fi
+
 python -c 'import tensorrt, torch' 2>/dev/null ||
   { echo "activate the venv first: source ~/lw310/bin/activate" >&2; exit 1; }
 sudo -n true 2>/dev/null ||
