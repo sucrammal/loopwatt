@@ -1,0 +1,17 @@
+{
+  "repo": "lerobot/smolvla_base",
+  "cams": 2,
+  "chunk_size": 50,
+  "max_action_dim": 32,
+  "prefix_len": 177,
+  "prefix_k_shape": [
+    16,
+    1,
+    5,
+    177,
+    64
+  ],
+  "attention_mode": "cross_attn",
+  "num_vlm_layers": 16,
+  "onnx_mb": 399.6
+}

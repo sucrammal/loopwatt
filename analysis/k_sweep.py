@@ -53,7 +53,8 @@ PHASES = ["approach", "grasp", "transport", "insert", "release", "retreat"]
 
 
 # ----------------------------------------------------------------------------- phase detector
-def label_phases(state: np.ndarray, fps: int, grasp_win_s: float = 0.5) -> list[str]:
+def label_phases(state: np.ndarray, fps: int, grasp_win_s: float = 0.5,
+                 release_margin: float | None = None) -> list[str]:
     """Rule-based phase labels for one episode from its state trajectory (T, 6).
 
     Gripper on this dataset (SO-100, %): ~1 at rest, ~35-45 open, ~15-20 holding the peg.
@@ -65,6 +66,9 @@ def label_phases(state: np.ndarray, fps: int, grasp_win_s: float = 0.5) -> list[
     insert    : holding, after the arm's last fast motion (slow final descent / mating) .. t_rel
     release   : t_rel .. t_rel + w
     retreat   : afterwards (return to rest)
+
+    release_margin: None keeps the fixed RELEASE threshold (v1 peg scene, holding ~15-20). Set it for a
+    scene whose grip closes further (v2 hex peg holds at ~9): release = first g > holding level + margin.
     """
     OPEN, HOLD, RELEASE, FAST = 30.0, 25.0, 28.0, 35.0  # gripper %, gripper %, gripper %, deg/s
     T = len(state)
@@ -82,6 +86,8 @@ def label_phases(state: np.ndarray, fps: int, grasp_win_s: float = 0.5) -> list[
     if len(closing) == 0:
         return labels
     t_grip = t_open + closing[0]
+    if release_margin is not None:
+        RELEASE = float(np.median(g[t_grip + w: t_grip + w + fps])) + release_margin
     rel = np.flatnonzero(g[t_grip + w:] > RELEASE)
     t_rel = t_grip + w + rel[0] if len(rel) else T
     hold = np.arange(t_grip + w, t_rel)
