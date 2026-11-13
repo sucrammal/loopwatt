@@ -44,12 +44,17 @@ def load_grid(path, engine, resize, horizon, sigma):
     return t
 
 
-def err_lookup(q):
-    """(phase, k, ta) -> sorted (d array, e array) for linear interpolation in d."""
+def err_lookup(q, metric="e_joint"):
+    """(phase, k, ta) -> sorted (d array, e array) for linear interpolation in d.
+
+    metric picks the reference the error is scored against:
+      e_joint  the policy's own high-step on-time output  (self-consistency)
+      e_gt     the action the human performed in that frame (behaviour-cloning error)
+    """
     tab = {}
     for (ph, k, ta), s in q.groupby(["phase", "k", "ta"]):
         s = s.sort_values("d")
-        tab[(ph, int(k), int(ta))] = (s.d.to_numpy(float), s.e_joint.to_numpy(float))
+        tab[(ph, int(k), int(ta))] = (s.d.to_numpy(float), s[metric].to_numpy(float))
     return tab
 
 
@@ -73,16 +78,19 @@ def main():
     p.add_argument("--horizon", type=int, default=64)
     p.add_argument("--sigma", type=float, default=80.0)
     p.add_argument("--eps", type=float, nargs="+", default=[0.02, 0.03, 0.05, 0.08])
+    p.add_argument("--metric", default="e_joint", choices=["e_joint", "e_gt"],
+                   help="error reference: e_joint = policy vs itself, e_gt = policy vs recorded action")
     p.add_argument("--out", default="results/join_table.csv")
     a = p.parse_args()
 
     grid = load_grid(a.grid, a.engine, a.resize, a.horizon, a.sigma)
     q = pd.read_csv(a.quality)
-    tab = err_lookup(q)
+    tab = err_lookup(q, a.metric)
     frames = a.frames or a.quality.replace(".csv", "_frames.csv")
     fr = pd.read_csv(frames)
     fr = fr[(fr.k == fr.k.iloc[0]) & (fr.d == 0) & (fr.ta == fr.ta.iloc[0])]
     w = fr.phase.value_counts(normalize=True).reindex(PHASES).fillna(0)
+    print(f"metric: {a.metric}")
     print("phase time weights (from replayed demos):", w.round(3).to_dict())
 
     rows = []
