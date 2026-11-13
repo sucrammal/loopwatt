@@ -34,12 +34,14 @@ EMC_MHZ=${EMC_MHZ:-}      # test #3: lock the memory clock too. There is no EMC 
 lowest=$(tr ' ' '\n' < "$GPU/available_frequencies" | grep . | sort -n | head -1)
 highest=$(tr ' ' '\n' < "$GPU/available_frequencies" | grep . | sort -n | tail -1)
 
-emc_rate() {
-  for f in "$EMC/rate" /sys/kernel/debug/clk/emc/clk_rate; do
-    [ -r "$f" ] && { awk '{printf "%.0f", $1/1e6}' "$f"; return; }
-  done
-  echo "?"
-}
+# Three different numbers get called "the EMC rate", and the first version of this script read
+# the wrong one. bpmp/rate is the configured MAXIMUM and reports 3199 MHz whatever you ask for.
+# clk_rate is the live clock, which idles at 204 MHz regardless of any cap, so it proves nothing
+# unless something is loading memory. clk_max_rate is the ceiling, which is the one a cap moves.
+EMCCLK=/sys/kernel/debug/clk/emc
+emc_live()    { [ -r "$EMCCLK/clk_rate" ]     && awk '{printf "%.0f", $1/1e6}' "$EMCCLK/clk_rate"     || echo "?"; }
+emc_ceiling() { [ -r "$EMCCLK/clk_max_rate" ] && awk '{printf "%.0f", $1/1e6}' "$EMCCLK/clk_max_rate" || echo "?"; }
+emc_rate()    { emc_live; }
 
 if [ "${1:-}" = restore ]; then
   echo "$lowest" > "$GPU/min_freq"
@@ -117,15 +119,18 @@ if [ -n "$EMC_MHZ" ]; then
     echo $((EMC_MHZ * 1000000)) > "$EMC/rate"
     # Read the rate back. bpmp silently rounds to the nearest supported EMC step, so a request
     # and a tag are not evidence the memory actually ran there; the read-back is.
-    got=$(emc_rate)
+    # Verify against the ceiling, not against bpmp/rate and not against the live clock.
+    got=$(emc_ceiling)
     if [ "$got" = "$EMC_MHZ" ]; then
       EMC_LOCKED=1
     else
       # Hard stop rather than relabel. Tagging the point with the rate we actually got turns an
       # EMC sweep into a slow duplicate of the uncapped grid -- hours of board time measuring
       # something already on file. If the cap did not take, nothing downstream is worth having.
-      echo "ERROR: asked EMC for ${EMC_MHZ}MHz, bpmp reports ${got}MHz -- the cap did not take." >&2
-      echo "       run 'sudo bash bench/emc_probe.sh' to find which node this kernel honours." >&2
+      echo "ERROR: asked EMC for ${EMC_MHZ}MHz; the ceiling is still ${got}MHz, so the cap did" >&2
+      echo "       not take. This write path (bpmp mrq_rate_locked + rate) may never have been" >&2
+      echo "       the one that worked -- October's EMC runs were done by hand, outside the repo." >&2
+      echo "       Run 'sudo bash bench/emc_probe.sh' to find the node this kernel honours." >&2
       exit 1
     fi
   else
@@ -144,4 +149,4 @@ tag="${name}_gpu${mhz}"
 # already measured -- which is exactly what happened on the 2026-11-12 run, silently.
 if [ -n "$EMC_LOCKED" ]; then tag="${tag}_emccap${EMC_MHZ}"; fi
 echo "$tag"                          # stdout: the --tag for chunk_bench.py
-echo "state: mode=$MODE ($name)  gpu=${mhz}MHz (cap $((cap / 1000000)))  emc=$(emc_rate)MHz  fan_pwm=$(cat "$FAN" 2>/dev/null)" >&2
+echo "state: mode=$MODE ($name)  gpu=${mhz}MHz (cap $((cap / 1000000)))  emc=$(emc_live)MHz live / $(emc_ceiling)MHz ceiling  fan_pwm=$(cat "$FAN" 2>/dev/null)" >&2
