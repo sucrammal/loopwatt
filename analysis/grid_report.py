@@ -14,6 +14,8 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
+from grid_defects import clean_rows
+
 DT_MS = 1000.0 / 30.0
 
 
@@ -36,7 +38,7 @@ def main():
                         "counting them as separate states would fake H1's coupling")
     args = p.parse_args()
 
-    rows = list(csv.DictReader(Path(args.csv).open()))
+    rows = clean_rows(list(csv.DictReader(Path(args.csv).open())))
     skip = [s for s in args.skip_tags.split(",") if s]
     rows = [r for r in rows if not any(s in r["tag"] for s in skip)]
     if args.engine:

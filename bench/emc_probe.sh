@@ -21,6 +21,23 @@ CLK=/sys/kernel/debug/clk/emc
 
 [ "$(id -u)" = 0 ] || { echo "needs root: sudo bash $0 $*" >&2; exit 1; }
 
+# This probe drives a deliberate GPU load, so running it next to a grid corrupts the grid.
+# It did, once: the first point of the replicate pass on 2026-11-13 came back at 92 ms where
+# the other two passes agreed on 39 ms, because something else held the GPU. run_overnight.sh
+# refuses to start beside a grid and run_grid.sh serialises chunk_bench behind LOCK, but this
+# script was outside both. Now it takes the same lock, and says so rather than queueing
+# silently for however long the grid has left.
+LOCK=/tmp/lw_gpu.lock          # the same lock run_grid.sh wraps chunk_bench in
+busy=$(pgrep -f 'bench/(run_grid|chunk_bench|run_overnight)' | grep -v "^$$\$" | head -1)
+if [ -n "$busy" ]; then
+  echo "a grid is running (pid $busy) and this probe would contend with it for the GPU:" >&2
+  ps -o pid=,etime=,args= -p "$busy" >&2
+  echo "wait for it, or stop it with: pkill -f 'bench/(run_grid|chunk_bench|run_overnight)'" >&2
+  exit 1
+fi
+exec 9>"$LOCK"
+flock -n 9 || { echo "another GPU measurement holds $LOCK; not probing" >&2; exit 1; }
+
 # The venv belongs to the invoking user, not to root.
 UHOME=$(eval echo "~${SUDO_USER:-$USER}")
 PY="$UHOME/lw310/bin/python"

@@ -23,12 +23,14 @@ import math
 import numpy as np
 import pandas as pd
 
+from grid_defects import clean_df
+
 DT = 1000.0 / 30.0
 PHASES = ["approach", "grasp", "transport", "insert", "release", "retreat"]
 
 
 def load_grid(path, engine, resize, horizon, sigma):
-    g = pd.read_csv(path)
+    g = clean_df(pd.read_csv(path))
     g = g[(g.engine == engine) & (g.resize == resize) & (g.horizon == horizon)]
     g = g[~g.tag.str.contains("smoke|g1a|REALCFG", regex=True)]
     busy = g[g.run == "busy"][["tag", "k", "lat_med_ms", "lat_p99_ms"]]
