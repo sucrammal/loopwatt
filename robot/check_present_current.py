@@ -1,19 +1,26 @@
-"""Does the SO-100's STS3215 actually report Present_Current, and can we afford to read it?
+"""Is there a usable force signal on the SO-100 bus, and can we afford to read it?
 
-Two separate questions, and both have to be yes before current is worth recording.
+Two candidate registers on the STS3215:
 
-1. SIGNAL. "Present_Current" is in the STS/SMS control table at address 69, so the read
-   succeeds whatever the firmware does. Plenty of cheap Feetech servos leave it at zero or
-   report a quantised PWM proxy. The only way to know is to load the arm and watch.
+  Present_Current (69)  raw 2-byte read, no encoding registered in LeRobot.
+  Present_Load    (60)  PWM-duty torque proxy, SIGNED -- LeRobot registers a
+                        sign-magnitude encoding for it, so direction decodes too.
 
-2. BUDGET. Recording runs at 30 Hz, so the control loop has 33.3 ms. Position already costs
-   one sync_read; current is a second one. If the pair does not fit, the dataset's timing is
-   corrupted -- which is strictly worse than having no current at all.
+On Feetech firmware Present_Load is usually the one that is actually populated, and the
+sign is worth having: pushing into the plate and lifting off it are different events.
 
-Usage (on the Jetson, in the py3.12 lerobot env, NOT lw310):
+Method. A register is only useful if loading the joint moves it, so this takes a hands-off
+baseline first and compares. The separation between the two phases is the whole answer;
+absolute units do not matter and are not claimed here.
+
+NOTE ON TORQUE. The arm is POWERED during this test. SOFollower.configure() wraps its
+writes in bus.torque_disabled(), which is a context manager documented as guaranteeing
+torque is re-enabled on exit -- so by the time connect() returns, the servos are holding
+position. That is the condition we want (an unpowered servo draws no current however hard
+you push it), but expect the arm to push back.
+
+Usage (Jetson, py3.12 lerobot env, NOT lw310):
   python robot/check_present_current.py --port /dev/serial/by-id/usb-1a86_..._5970072854-if00
-
-Grab the arm and resist it while this runs. Torque is left off, so it is safe to move by hand.
 """
 import argparse
 import time
@@ -22,61 +29,70 @@ import numpy as np
 from lerobot.robots.so_follower.config_so_follower import SOFollowerRobotConfig
 from lerobot.robots.so_follower.so_follower import SOFollower
 
+REGS = ["Present_Load", "Present_Current"]
+
+
+def sample(robot, names, seconds, hz=30):
+    out = {r: [] for r in REGS}
+    dt = {r: [] for r in REGS}
+    t_end = time.perf_counter() + seconds
+    while time.perf_counter() < t_end:
+        t0 = time.perf_counter()
+        robot.bus.sync_read("Present_Position")
+        for r in REGS:
+            a = time.perf_counter()
+            try:
+                v = robot.bus.sync_read(r)
+                out[r].append([float(v[n]) for n in names])
+            except Exception:
+                out[r].append([float("nan")] * len(names))
+            dt[r].append((time.perf_counter() - a) * 1e3)
+        time.sleep(max(0.0, 1 / hz - (time.perf_counter() - t0)))
+    return {r: np.asarray(out[r]) for r in REGS}, {r: np.asarray(dt[r]) for r in REGS}
+
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--port", required=True)
     p.add_argument("--id", default="my_follower")
-    p.add_argument("--seconds", type=float, default=12.0)
+    p.add_argument("--seconds", type=float, default=10.0)
     a = p.parse_args()
 
     robot = SOFollower(SOFollowerRobotConfig(port=a.port, id=a.id, cameras={}))
     robot.connect(calibrate=False)
     names = list(robot.bus.motors)
-    print(f"connected: {len(names)} motors\n")
-    print("Move and resist the arm by hand for the next %.0f s.\n" % a.seconds)
+    print(f"connected: {len(names)} motors. The arm is POWERED and holding position.\n")
 
-    cur, t_pos, t_cur = [], [], []
-    t_end = time.perf_counter() + a.seconds
-    while time.perf_counter() < t_end:
-        t0 = time.perf_counter()
-        robot.bus.sync_read("Present_Position")
-        t1 = time.perf_counter()
-        c = robot.bus.sync_read("Present_Current")
-        t2 = time.perf_counter()
-        cur.append([c[n] for n in names])
-        t_pos.append((t1 - t0) * 1e3)
-        t_cur.append((t2 - t1) * 1e3)
-        time.sleep(max(0.0, 1 / 30 - (time.perf_counter() - t0)))
+    input(f"PHASE 1/2 -- hands OFF the arm. Press enter to record {a.seconds:.0f} s of baseline. ")
+    base, _ = sample(robot, names, a.seconds)
+    print("  done.\n")
 
+    print("PHASE 2/2 -- load it HARD for the next %.0f s:" % a.seconds)
+    print("   * push each joint against its hold, especially shoulder_lift and wrist_flex")
+    print("   * CLAMP THE GRIPPER on something solid -- the gripper is the one that matters")
+    print("     for detecting insertion, and it read a flat zero last time.")
+    input("  Press enter to start. ")
+    load, dt = sample(robot, names, a.seconds)
     robot.disconnect()
-    cur = np.asarray(cur, dtype=float)
+    print("  done.\n")
 
-    print("=== 1. SIGNAL: is there anything in the register? ===")
-    print(f"  {'motor':16} {'min':>8} {'max':>8} {'mean':>8} {'std':>8} {'distinct':>9}")
-    for i, n in enumerate(names):
-        col = cur[:, i]
-        print(f"  {n:16} {col.min():8.0f} {col.max():8.0f} {col.mean():8.1f} "
-              f"{col.std():8.1f} {len(np.unique(col)):9d}")
-    alive = [n for i, n in enumerate(names) if cur[:, i].std() > 0]
-    print(f"\n  motors whose value moved at all: {len(alive)}/{len(names)}  {alive}")
-    if not alive:
-        print("  -> VERDICT: the register is dead on this firmware. Do not record it.")
-    elif len(alive) < len(names):
-        print("  -> VERDICT: partial. Usable, but check which joints matter for insertion.")
-    else:
-        print("  -> VERDICT: live on every joint. Worth recording.")
+    for reg in REGS:
+        b, l = base[reg], load[reg]
+        print(f"=== {reg} ===")
+        print(f"  {'motor':16} {'idle max':>9} {'loaded max':>11} {'loaded std':>11} {'distinct':>9}  verdict")
+        live = 0
+        for i, n in enumerate(names):
+            bi, li = b[:, i], l[:, i]
+            nd = len(np.unique(li[~np.isnan(li)]))
+            moved = np.nanmax(np.abs(li)) > max(3 * (np.nanmax(np.abs(bi)) or 1), 20) and nd >= 8
+            live += moved
+            print(f"  {n:16} {np.nanmax(np.abs(bi)):9.0f} {np.nanmax(np.abs(li)):11.0f} "
+                  f"{np.nanstd(li):11.1f} {nd:9d}  {'USABLE' if moved else 'flat'}")
+        print(f"  -> {live}/{len(names)} joints carry a usable signal on {reg}\n")
 
-    print("\n=== 2. BUDGET: does a second sync_read fit in 33.3 ms? ===")
-    pos, c = np.asarray(t_pos), np.asarray(t_cur)
-    print(f"  Present_Position  median {np.median(pos):5.2f} ms   p99 {np.percentile(pos,99):5.2f} ms")
-    print(f"  Present_Current   median {np.median(c):5.2f} ms   p99 {np.percentile(c,99):5.2f} ms")
-    both99 = np.percentile(pos + c, 99)
-    print(f"  both, p99         {both99:5.2f} ms   of a 33.3 ms budget "
-          f"({100*both99/33.3:.0f}%)")
-    print("  -> " + ("fits, with room for the cameras." if both99 < 10
-                     else "TIGHT. Cameras need the rest of the budget -- measure a real "
-                          "recording session before trusting it."))
+    print("=== budget, p99 per read (33.3 ms loop) ===")
+    for reg in REGS:
+        print(f"  {reg:16} {np.percentile(dt[reg], 99):5.2f} ms")
 
 
 if __name__ == "__main__":
