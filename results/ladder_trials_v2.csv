@@ -1,0 +1,10 @@
+# Ordinal-ladder trial block, scene v2 (yellow block -> slot in red plate).
+# Scored as the HIGHEST rung reached, per P2 plan item 4. Rungs, in order:
+#   1 reached_block  2 grasped  3 lifted  4 over_slot  5 contacted  6 inserted  7 released  8 retreated
+# Recorded as bucket counts because that is how the block was reported; per-trial rows
+# (position id, order, notes) were not kept. Fill `checkpoint` and `chamfered` in when confirmed.
+date,scene,checkpoint,chamfered,n_trials,highest_rung,rung_index,count
+2026-11-18,slot_v2,unconfirmed,unconfirmed,20,reached_block,1,4
+2026-11-18,slot_v2,unconfirmed,unconfirmed,20,over_slot,4,7
+2026-11-18,slot_v2,unconfirmed,unconfirmed,20,contacted,5,5
+2026-11-18,slot_v2,unconfirmed,unconfirmed,20,retreated,8,4
