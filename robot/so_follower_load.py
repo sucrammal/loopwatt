@@ -44,7 +44,15 @@ class SO100FollowerLoadConfig(SOFollowerRobotConfig):
 
 class SO100FollowerLoad(SOFollower):
     config_class = SO100FollowerLoadConfig
-    name = "so100_follower_load"
+
+    # `name` is deliberately NOT overridden. Robot.__init__ builds the calibration path as
+    # HF_LEROBOT_CALIBRATION/robots/<name>/<id>.json, and SOFollower sets name = "so_follower"
+    # for every variant -- SO100Follower and SO101Follower do not override it either. Setting
+    # our own name here pointed at an empty directory, so the arm came up with no calibration
+    # registered: sync_read("Present_Position") raised, and had it not raised, recording would
+    # have offered to recalibrate and written slot_v3 under a different calibration than v2,
+    # making the two datasets quietly incomparable. Calibration belongs to the arm, not to
+    # what we choose to observe from it.
 
     @property
     def _load_ft(self) -> dict[str, type]:
