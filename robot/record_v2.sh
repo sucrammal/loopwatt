@@ -16,6 +16,11 @@
 set -euo pipefail
 
 REPO_ID=${REPO_ID:-loopwatt/loopwatt_slot_v2}
+# so100_follower_load also records Present_Load from all six servos, which lands in
+# observation.state as six extra dims after the six positions (robot/so_follower_load.py).
+# Set ROBOT_TYPE=so100_follower for the old 6-dim behaviour. Present_Current was measured
+# and is dead on this firmware -- see robot/check_present_current.py.
+ROBOT_TYPE=${ROBOT_TYPE:-so100_follower_load}
 EPISODES=${EPISODES:-3}
 EPISODE_S=${EPISODE_S:-35}
 RESET_S=${RESET_S:-12}
@@ -61,8 +66,8 @@ echo "during recording:  right arrow = end episode early    left arrow = redo la
 echo "                   escape      = stop the session"
 echo
 
-exec "$VENV/bin/lerobot-record" \
-  --robot.type=so100_follower \
+exec "$VENV/bin/python" "$HERE/record_load.py" \
+  --robot.type="$ROBOT_TYPE" \
   --robot.port="$FOLLOWER" \
   --robot.id=my_follower \
   --robot.cameras="{ front: {type: opencv, index_or_path: $F, width: 640, height: 480, fps: 30, fourcc: MJPG}, wrist: {type: opencv, index_or_path: $W, width: 640, height: 480, fps: 30, fourcc: MJPG}}" \
