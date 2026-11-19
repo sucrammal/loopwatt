@@ -14,7 +14,7 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
-from grid_defects import clean_rows
+from grid_defects import DEFAULT_BOARD, clean_rows, select_board
 
 DT_MS = 1000.0 / 30.0
 
@@ -36,9 +36,16 @@ def main():
     p.add_argument("--skip-tags", default="smoke,g1a",
                    help="drop tags containing any of these: one-off runs are not power states, and "
                         "counting them as separate states would fake H1's coupling")
+    p.add_argument("--board", default=DEFAULT_BOARD,
+                   help="which board to report, e.g. agx_orin or orin_nano. The H1 map is only "
+                        "meaningful within one board: p_mw comes off a different rail on each, so "
+                        "pooling them would compare module power against whole-board power and "
+                        "invent a coupling that is really a rail change.")
     args = p.parse_args()
 
     rows = clean_rows(list(csv.DictReader(Path(args.csv).open())))
+    rows = select_board(rows, args.board)
+    print(f"board: {args.board}  ({len(rows)} rows)")
     skip = [s for s in args.skip_tags.split(",") if s]
     rows = [r for r in rows if not any(s in r["tag"] for s in skip)]
     if args.engine:

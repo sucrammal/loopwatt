@@ -23,14 +23,18 @@ import math
 import numpy as np
 import pandas as pd
 
-from grid_defects import clean_df
+from grid_defects import DEFAULT_BOARD, clean_df, select_board_df
 
 DT = 1000.0 / 30.0
 PHASES = ["approach", "grasp", "transport", "insert", "release", "retreat"]
 
 
-def load_grid(path, engine, resize, horizon, sigma):
+def load_grid(path, engine, resize, horizon, sigma, board=DEFAULT_BOARD):
     g = clean_df(pd.read_csv(path))
+    # One board at a time. The `live` regex below matches `^MAXN`, and the Nano's power mode
+    # is tagged MAXN_SUPER_gpu*, so without this the join would treat another board's rows --
+    # measured on a different power rail -- as switchable states of this one.
+    g = select_board_df(g, board)
     g = g[(g.engine == engine) & (g.resize == resize) & (g.horizon == horizon)]
     g = g[~g.tag.str.contains("smoke|g1a|REALCFG", regex=True)]
     busy = g[g.run == "busy"][["tag", "k", "lat_med_ms", "lat_p99_ms"]]
@@ -83,9 +87,14 @@ def main():
     p.add_argument("--metric", default="e_joint", choices=["e_joint", "e_gt"],
                    help="error reference: e_joint = policy vs itself, e_gt = policy vs recorded action")
     p.add_argument("--out", default="results/join_table.csv")
+    p.add_argument("--board", default=DEFAULT_BOARD,
+                   help="which board's grid to join, e.g. agx_orin or orin_nano. Pooling two boards "
+                        "would mix power rails that are not comparable, so one is picked here rather "
+                        "than defaulting to everything in the file.")
     a = p.parse_args()
 
-    grid = load_grid(a.grid, a.engine, a.resize, a.horizon, a.sigma)
+    grid = load_grid(a.grid, a.engine, a.resize, a.horizon, a.sigma, a.board)
+    print(f"board: {a.board}")
     q = pd.read_csv(a.quality)
     tab = err_lookup(q, a.metric)
     frames = a.frames or a.quality.replace(".csv", "_frames.csv")

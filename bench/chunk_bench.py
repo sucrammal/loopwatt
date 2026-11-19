@@ -132,6 +132,63 @@ def one_chunk(policy, batch, device) -> float:
     return time.perf_counter() - t0
 
 
+# Substrings of the device-tree model string -> the slug we record. Longest match wins, so
+# "Orin Nano" is tested before "Orin". Add a line here rather than inventing a slug at the
+# command line, so the same board always lands under the same name.
+_BOARD_PATTERNS = [
+    ("orin nano", "orin_nano"),
+    ("orin nx", "orin_nx"),
+    ("agx orin", "agx_orin"),
+    ("agx xavier", "agx_xavier"),
+    ("xavier nx", "xavier_nx"),
+]
+
+
+def detect_board() -> str:
+    """Slug for the board this is running on, from the device tree.
+
+    Returns "unknown" rather than guessing. A wrong slug is worse than an absent one: it
+    would let two boards' rows pool silently, which is the defect this column exists to stop.
+    """
+    for path in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model"):
+        try:
+            model = Path(path).read_bytes().decode("utf-8", "replace").strip("\x00 \n").lower()
+        except OSError:
+            continue
+        for needle, slug in _BOARD_PATTERNS:
+            if needle in model:
+                return slug
+        return "unknown"
+    return "unknown"
+
+
+def check_out_header(out: Path, fields: list[str]) -> None:
+    """Refuse to append rows whose columns do not match the file already on disk.
+
+    csv.DictWriter in append mode writes values in fieldnames order with no header, so
+    appending a 19-column row to an 18-column file silently shifts every field after the
+    insertion point. That corrupts the whole file rather than one row, and it is invisible
+    until something downstream reads nonsense. Fail loudly instead, and say how to fix it.
+    """
+    if not out.exists() or out.stat().st_size == 0:
+        return
+    with out.open(newline="") as f:
+        header = next(csv.reader(f), [])
+    if header != fields:
+        missing = [c for c in fields if c not in header]
+        extra = [c for c in header if c not in fields]
+        raise SystemExit(
+            f"{out} has a different header than this script writes.\n"
+            f"  on disk: {header}\n"
+            f"  writing: {fields}\n"
+            + (f"  columns this script adds: {missing}\n" if missing else "")
+            + (f"  columns on disk this script no longer writes: {extra}\n" if extra else "")
+            + "Appending anyway would shift every later field. Migrate the file first:\n"
+              f"  python bench/backfill_board.py {out}\n"
+              "or write this run to a new --out and merge once the columns agree."
+        )
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--device", default="cuda")
@@ -151,6 +208,11 @@ def main():
     p.add_argument("--horizon", type=int, default=64)
     p.add_argument("--rail", default="auto",
                    help="tegrastats rail to average; auto = VDD_IN if present, else AGX_MODULE (sum of AGX rails)")
+    p.add_argument("--board", default="auto",
+                   help="which board these rows were measured on, e.g. agx_orin or orin_nano. "
+                        "auto reads the device tree. Rows from different boards must never be pooled: "
+                        "the rails differ (AGX_MODULE is the module only, VDD_IN is the whole carrier "
+                        "board), so the watts are not comparable even at the same tag.")
     p.add_argument("--warmup", type=int, default=10)
     p.add_argument("--busy-s", type=float, default=20.0)
     p.add_argument("--duty-s", type=float, default=20.0)
@@ -171,10 +233,18 @@ def main():
     if args.rail == "auto" and ts.available:
         time.sleep(1.0)
         args.rail = "VDD_IN" if ts.samples and "VDD_IN" in ts.samples[-1][1] else "AGX_MODULE"
+    if args.board == "auto":
+        args.board = detect_board()
+        if args.board == "unknown":
+            print("WARNING: could not read the board model from the device tree. Pass --board "
+                  "explicitly (e.g. --board agx_orin), or these rows cannot be told apart from "
+                  "another board's later.", file=sys.stderr)
+    print(f"[board] {args.board}   [rail] {args.rail}")
     batch = make_batch(args)
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
     engine = "pytorch" if args.engine == "pytorch" else f"tensorrt_{args.precision}"
-    common = dict(run_id=run_id, tag=args.tag, engine=engine, device=args.device, horizon=args.horizon,
+    common = dict(run_id=run_id, board=args.board, tag=args.tag, engine=engine, device=args.device,
+                  horizon=args.horizon,
                   cams=args.cams, cam_hw="x".join(map(str, args.cam_hw)),
                   resize=("x".join(map(str, args.resize)) if args.resize else "none")
                          + (f"_crop{args.crop_shape[0]}x{args.crop_shape[1]}" if args.crop_shape else ""),
@@ -235,9 +305,10 @@ def main():
     ts.stop()
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    fields = ["run_id", "tag", "engine", "device", "horizon", "cams", "cam_hw", "resize", "k", "ta", "run",
-              "lat_med_ms", "lat_p99_ms", "p_mw", "n", "stalls", "temp_c", "power_source"]
-    new = not out.exists()
+    fields = ["run_id", "board", "tag", "engine", "device", "horizon", "cams", "cam_hw", "resize", "k", "ta",
+              "run", "lat_med_ms", "lat_p99_ms", "p_mw", "n", "stalls", "temp_c", "power_source"]
+    check_out_header(out, fields)
+    new = not out.exists() or out.stat().st_size == 0
     with out.open("a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         if new:
