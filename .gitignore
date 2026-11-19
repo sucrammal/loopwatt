@@ -26,3 +26,6 @@ __pycache__/
 
 .DS_Store
 logs/
+
+# backups written by bench/backfill_board.py when it migrates a results CSV in place
+*.bak

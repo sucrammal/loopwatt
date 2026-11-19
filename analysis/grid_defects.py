@@ -51,6 +51,61 @@ def fix_tag(run_id, tag):
     return tag
 
 
+# 3. TWO BOARDS IN ONE FILE. results/chunk_bench.csv holds AGX Orin rows and, since
+#    18 Nov (f6c63b6), Orin Nano rows. `p_mw` is read from a different rail on each
+#    (AGX_MODULE = module only; VDD_IN = the whole carrier board), so the watts are not
+#    comparable across boards even at the same tag, K and Ta. Worse, join_table marks a
+#    switchable state with `^(MAXN|MODE_50W)` and the Nano's tags are `MAXN_SUPER_gpu*`,
+#    which match `^MAXN` -- so an unfiltered join adopts Nano rows as AGX live states.
+#    chunk_bench.py now writes a `board` column; bench/backfill_board.py adds it to older
+#    files. select_board is the one place that decides what a board filter means, so the
+#    report and the join cannot drift apart.
+DEFAULT_BOARD = "agx_orin"
+
+_RAIL_TO_BOARD = {"tegrastats:VDD_IN": "orin_nano", "tegrastats:AGX_MODULE": "agx_orin"}
+
+
+def board_of_row(row):
+    """A row's board: the column if the file has one, else inferred from the power rail.
+
+    The fallback keeps pre-f6c63b6 CSVs readable without a migration. It is the same rule
+    bench/backfill_board.py applies, and that script cross-checks it against the tag prefix
+    and the run date before writing.
+    """
+    b = (row.get("board") or "").strip()
+    return b or _RAIL_TO_BOARD.get(row.get("power_source", ""), "unknown")
+
+
+def select_board(rows, board=DEFAULT_BOARD):
+    """Keep only one board's rows. Pass board=None to keep all, deliberately.
+
+    Raises if the request selects nothing, because silently returning an empty grid reads
+    downstream as "this board has no feasible configuration" rather than as a typo.
+    """
+    if board is None:
+        return list(rows)
+    out = [r for r in rows if board_of_row(r) == board]
+    if not out:
+        seen = sorted({board_of_row(r) for r in rows})
+        raise SystemExit(f"no rows for board={board!r}; this file has {seen}")
+    return out
+
+
+def select_board_df(df, board=DEFAULT_BOARD):
+    """select_board for a pandas DataFrame."""
+    if board is None:
+        return df
+    if "board" in df.columns:
+        got = df.board.fillna("").str.strip()
+        got = got.where(got != "", df.power_source.map(_RAIL_TO_BOARD).fillna("unknown"))
+    else:
+        got = df.power_source.map(_RAIL_TO_BOARD).fillna("unknown")
+    out = df[got == board]
+    if out.empty:
+        raise SystemExit(f"no rows for board={board!r}; this file has {sorted(got.unique())}")
+    return out.copy()
+
+
 def clean_rows(rows):
     """csv.DictReader rows -> the same rows, corrected, with defects dropped."""
     out = []
