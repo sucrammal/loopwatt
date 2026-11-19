@@ -21,6 +21,7 @@ Example (the deployed shape):
 
 import argparse
 import copy
+import inspect
 import json
 import subprocess
 import sys
@@ -39,6 +40,9 @@ from lerobot.utils.constants import OBS_IMAGES, OBS_STATE  # noqa: E402
 from runtime.trt_dp import resize_and_crop, rgb_encoders, shape_key  # noqa: E402
 
 OPSET = 17  # opset 17: Mish and GroupNorm export as basic ops that TensorRT 8.6's parser handles
+# torch >= 2.9 defaults to the dynamo exporter, which needs onnxscript and emits a different graph. Keep the
+# TorchScript exporter that the AGX's torch 2.4 uses, so both boards build engines from the same kind of graph.
+EXPORT_KW = {"dynamo": False} if "dynamo" in inspect.signature(torch.onnx.export).parameters else {}
 
 
 class EncoderGraph(nn.Module):
@@ -106,7 +110,7 @@ def main():
         [batch[k] for k in policy.config.image_features], dim=-4)})
     assert torch.allclose(cond, ref, atol=1e-5), "moving resize/crop out of the graph changed the encoder output"
     torch.onnx.export(enc, (images, state), out / "encoder.onnx", input_names=["images", "state"],
-                      output_names=["global_cond"], opset_version=OPSET)
+                      output_names=["global_cond"], opset_version=OPSET, **EXPORT_KW)
 
     sample = torch.randn(1, args.horizon, policy.config.action_feature.shape[0], device="cuda")
     timestep = torch.full((1,), 50.0, device="cuda")
@@ -115,7 +119,7 @@ def main():
                           atol=1e-5), "float timestep changed the U-Net output"
     torch.onnx.export(unet, (sample, timestep, cond), out / "unet.onnx",
                       input_names=["sample", "timestep", "global_cond"], output_names=["noise_pred"],
-                      opset_version=OPSET)
+                      opset_version=OPSET, **EXPORT_KW)
 
     torch.save(policy.state_dict(), out / "weights.pt")
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,

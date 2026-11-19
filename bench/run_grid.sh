@@ -71,6 +71,10 @@ STATES=(
 fi
 PT_KS=${PT_KS:-"4 8 16"}      # PyTorch K=32 is ~1.3 s even at MAXN, so it stalls every cell
 TRT_KS=${TRT_KS:-"4 8 16 32"}
+# Orin Nano: every mode change needs a reboot once CUDA has run (G3), so the grid is MAXN_SUPER x all
+# 8 GPU clocks. The mode can't move live there; the GPU clock is the controller's whole state space.
+MODEL=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || echo unknown)
+case "$MODEL" in *"Orin Nano"*) STATES=("2:max 918 816 714 612 510 408 306") ;; esac
 
 sudo -n true 2>/dev/null || { echo "run 'sudo -v' first so the grid does not stop for a password"; exit 1; }
 while true; do sudo -n true; sleep 50; done &   # keep the sudo timestamp alive for the whole run
