@@ -12,18 +12,28 @@ energy, over all attempts) for peg insertion on an SO-100 arm driven by a Jetson
 
 | | |
 |---|---|
+| **Current state, hypotheses, and working rules** | [`CLAUDE.md`](CLAUDE.md) |
 | Project in one page | [`docs/overview.md`](docs/overview.md) |
+| Latest checkpoint review (Nov 18) | [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
 | How P1 was measured, and what each gate returned | [`docs/P1_guide.md`](docs/P1_guide.md) |
 | P1 results: on-arm trials and the async engine | [`docs/P1_results.md`](docs/P1_results.md) |
 | The four training-config bugs, and the retrain commands | [`docs/retrain_brief_v2.md`](docs/retrain_brief_v2.md) |
 | Proposal | [`paper/proposal/`](paper/proposal/) |
 
-**Status (Oct 2026).** The hardware profile (R2) is done: 331 grid points in
-`results/chunk_bench.csv`, and the cheapest feasible power state *changes* across the (K, T_a) grid,
-which is the hardware half of hypothesis H1 measured before any controller exists. Switching
-overhead (R3) and the calibrated INA260 power rig are **not** done, so servo energy is unmeasured and
-every power number here is uncalibrated `tegrastats`. No policy yet clears the 12/20 success bar —
-the cause is training-side and diagnosed in the retrain brief.
+**Status (Nov 2026) — pivoting to simulation.** The hardware profile is done on two boards: 1238
+rows in `results/chunk_bench.csv` (AGX Orin and Orin Nano, separated by the `board` column). The
+cheapest feasible power state *does* change across the (K, T_a) grid on both — H1's mechanism — but
+the gap between jointly and separately tuned is only **1.0% (AGX) / 2.6% (Nano)**, so the knobs are
+coupled too weakly to pay. Meanwhile the policy tops out at 4/20 on the real task and both offline
+metrics are invariant to K, so the quality profile cannot price the knob the controller is supposed
+to turn. The experiment is moving to **LIBERO** simulation to get statistical power and to search for
+a knob pair that couples; the hardware power grid stays real. Switching overhead (R3) and the
+INA260 rig are still **not** done, so actuator energy is unmeasured and every power number here is
+uncalibrated `tegrastats`.
+
+See [`CLAUDE.md`](CLAUDE.md) for the current state and the working rules, and
+[`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) for the audit behind the pivot,
+including three P2 numbers that did not survive it.
 
 ## Layout
 
