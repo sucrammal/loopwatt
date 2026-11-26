@@ -14,6 +14,8 @@ energy, over all attempts) for peg insertion on an SO-100 arm driven by a Jetson
 |---|---|
 | **Current state, hypotheses, and working rules** | [`CLAUDE.md`](CLAUDE.md) |
 | Project in one page | [`docs/overview.md`](docs/overview.md) |
+| **LIBERO pivot: design and open questions** | [`docs/libero_plan.md`](docs/libero_plan.md) |
+| LIBERO setup that actually works on macOS | [`sim/README.md`](sim/README.md) |
 | Latest checkpoint review (Nov 18) | [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
 | How P1 was measured, and what each gate returned | [`docs/P1_guide.md`](docs/P1_guide.md) |
 | P1 results: on-arm trials and the async engine | [`docs/P1_results.md`](docs/P1_results.md) |
@@ -43,6 +45,7 @@ export/     ONNX export + TensorRT engine builds
 runtime/    policy loading, TensorRT U-Net swap, async chunked execution
 robot/      recording, dataset upload, episode inspection, eval positions
 jetson/     the two Python environments on the board, and the py3.10 port
+sim/        LIBERO simulation: env setup, closed-loop rollouts with K and T_a as knobs
 analysis/   results/ -> tables and figures; every number in a report regenerates from here
 results/    small CSVs (committed); results/raw/ holds large traces (git-ignored)
 docs/       method, results, retrain brief, scene and camera setup

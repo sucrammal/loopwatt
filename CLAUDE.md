@@ -119,9 +119,35 @@ actually couples.
   crop, number of camera streams, chunk-boundary policy, early abort. The deadline is the coupling
   mechanism, so the promising knobs are the ones that move **latency** a lot per unit of accuracy.
 
-**Immediate work:** stand up LIBERO — environment, a trained policy, a delay-injection wrapper, and a
-closed-loop harness that can sweep (K, T_a, S-proxy) at n≥200. Nothing in the controller is worth
-rebuilding until a knob pair shows a decoupling gap bigger than the measurement floor.
+**The policy changes too.** Sim runs `HuggingFaceVLA/smolvla_libero` (SmolVLA fine-tuned on
+LIBERO), not a diffusion policy. K survives the change — it becomes `num_steps`, the flow-matching
+integration count — and T_a becomes `n_action_steps`, now a 1–50 knob. Both are inference-time
+settings, so one checkpoint covers the whole grid with no retraining.
+
+That swap is also the best lead on coupling. A diffusion UNet is homogeneous, so K scales every kind
+of work at once and the optimal clock barely moves — which is exactly the 1.0% we measured. SmolVLA
+is a 500M VLM prefix (once per chunk, memory-bandwidth-bound) plus a small action expert (run K
+times, compute-bound), so **K scales only the compute-bound half**. Memory-bound and compute-bound
+work have different optimal clock/EMC points. Prefix-cache reuse is the complementary knob, moving
+only the memory-bound half. That pair is the current best candidate for a real decoupling gap. It is
+a hypothesis about mechanism, not a result.
+
+**Immediate work:** see [`docs/libero_plan.md`](docs/libero_plan.md) for the design and
+[`sim/README.md`](sim/README.md) for the commands. The environment stands up on macOS/arm64 and
+renders offscreen. The gate before anything else:
+
+> **G7 (knob slope).** Sweep K ∈ {1, 2, 4, 8, 10} at fixed T_a, ≥50 episodes each, on a stock LIBERO
+> task. Pass if online success is monotone in K with non-overlapping 95% Wilson intervals at the
+> endpoints. Checked by `analysis/libero_gate.py`.
+
+G7 is the sim form of the failure that killed P2: there, the proxy was flat in K; here, the risk is a
+task so easy every K succeeds. Nothing in the controller is worth rebuilding until G7 passes **and**
+a knob pair shows a decoupling gap bigger than the measurement floor.
+
+Two scheduling notes that bite. LIBERO runs at **20 Hz**, so `dt = 50 ms`, not 33.3 — every deadline
+and staleness number has to be recomputed in those units. And at the checkpoint's `chunk_size` of 50
+the chunk deadline is 2500 ms, which nothing can miss; T_a must be driven down (4 → 200 ms, 2 → 100
+ms) or the deadline stops binding and the flat result reappears in a new environment.
 
 ---
 

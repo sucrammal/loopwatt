@@ -32,3 +32,10 @@ logs/
 
 # crapper / dryer / mutator snapshots (regenerate with the tools; not source)
 .metrics/
+
+# LIBERO simulation workspace
+sim/.venv/
+# absolute paths, machine-specific; regenerate per sim/README.md
+sim/.libero/
+sim/datasets/
+sim/out/
