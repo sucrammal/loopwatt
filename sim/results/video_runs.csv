@@ -1,0 +1,11 @@
+run_id,device,suite,task_id,episode,init_state,k,ta,success,steps,n_infer,stall_steps,lat_med_ms,lat_p99_ms,e_mech_j,e_brake_j,s_tau2,t_active_s,e_actuator_j,servo_spec,wall_s,task
+20261125_225538,mps,libero_spatial,0,0,0,1,10,1,77,8,0,336.77,1408.67,30.432659,55.775329,7439.05908,3.85,125.9385,panda_nominal,11.7,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_225611,mps,libero_spatial,0,0,0,2,10,1,79,8,0,364.92,1278.21,29.95222,55.292088,7581.083293,3.95,127.493,panda_nominal,12.1,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_225642,mps,libero_spatial,0,0,0,3,10,1,78,8,0,397.8,1506.12,31.054434,56.754806,7867.168935,3.9,128.686,panda_nominal,12.5,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_225714,mps,libero_spatial,0,0,0,4,10,1,76,8,0,428.69,1268.95,28.334138,53.328922,7303.572391,3.8,122.0766,panda_nominal,12.4,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_225745,mps,libero_spatial,0,0,0,5,10,0,280,28,0,463.79,1188.27,90.264529,107.473036,28738.257094,14.0,436.6763,panda_nominal,31.1,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_225835,mps,libero_spatial,0,0,0,6,10,1,92,10,0,500.91,1476.37,34.501335,56.087489,8633.813299,4.6,147.5112,panda_nominal,15.0,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_225909,mps,libero_spatial,0,0,0,7,10,0,280,28,0,539.75,1399.29,93.129734,119.320799,29704.041167,14.0,442.6723,panda_nominal,32.2,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_230002,mps,libero_spatial,0,0,0,8,10,1,85,9,0,601.85,1227.84,29.189078,52.501206,8763.003405,4.25,134.8939,panda_nominal,13.6,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_230034,mps,libero_spatial,0,0,0,9,10,1,76,8,0,639.78,1509.83,30.550654,58.058881,7625.008675,3.8,125.6508,panda_nominal,13.7,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_230107,mps,libero_spatial,0,0,0,10,10,1,79,8,0,648.08,1566.03,29.169257,55.625752,7506.203445,3.95,126.3271,panda_nominal,14.2,pick up the black bowl between the plate and the ramekin and place it on the plate

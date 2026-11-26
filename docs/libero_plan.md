@@ -106,6 +106,74 @@ If G7 fails the task is too easy or too hard and we change the task, not the con
 day of compute and it is the precondition for everything downstream. Nothing in the two-stage join
 is worth building until it passes.
 
+## Finding: K is not an accuracy knob for this policy (2026-11-25)
+
+Measured on the fixed harness, `libero_spatial[0]`, T_a=10, n=10 per K, paired on init states:
+
+| K | success | 95% Wilson | L_med (ms) | slack vs 500 ms | E_act/success (J) |
+|---|---|---|---|---|---|
+| 1 | 9/10 | [59.6%, 98.2%] | 304.6 | +195 | 172 |
+| 2 | 7/10 | [39.7%, 89.2%] | 341.4 | +159 | 302 |
+| 4 | 6/10 | [31.3%, 83.2%] | 435.1 | +65 | 405 |
+| 8 | 6/10 | [31.3%, 83.2%] | 569.0 | **-69** | 412 |
+| 10 | 7/10 | [39.7%, 89.2%] | 641.1 | **-141** | 305 |
+
+G7 **fails on interval width, not direction**: 9/7/6/6/7 tracks the published ablation
+(80.5 / 74.0 / 66.0 / 65.5 at n=200) but n=10 cannot resolve it. Separating 90% from 60% needs
+n ~ 32 per K unpaired, n ~ 24 paired; the published 80.5-vs-65.5 needs n ~ 137. The real G7 is
+10 tasks x 50 init states = 500 episodes per K, which is what the cluster is for.
+
+### Why success falls with K -- mechanism, measured
+
+Two hypotheses, tested without rollouts by sampling the chunk repeatedly from one frozen
+observation (`sim/k_variance.py`, 8 samples per K):
+
+| K | across-sample sd | pos | rot | gripper | within-chunk jerk |
+|---|---|---|---|---|---|
+| 1 | 0.0276 | 0.0365 | 0.0061 | 0.0654 | 0.0414 |
+| 4 | 0.0880 | 0.1248 | 0.0227 | 0.1737 | 0.0833 |
+| 10 | 0.1014 | 0.1191 | 0.0264 | 0.2732 | 0.0939 |
+
+Both supported. Across-sample sd rises **3.67x**, within-chunk jerk **2.26x**.
+
+- **H-B (fidelity).** At K=1 a single full-length Euler step from noise lands near the conditional
+  *mean* of the action distribution. Larger K integrates the flow properly and lands on a genuine
+  *sample*. For behaviour cloning on near-unimodal demonstrations the mean is the right action and
+  a sample is the mean plus noise, which compounds in closed loop.
+- **H-E (smoothness).** The 50 chunk actions are generated jointly, so more steps means more
+  variation along the chunk and a jerkier trajectory, which tracks worse under OSC.
+
+The sharpest signal is the **gripper channel, up 4.2x** -- the largest of any, and the only
+effectively binary one. Variance there means samples disagree about *when to close the gripper*,
+which for pick-and-place decides the task. It also matches the observed bimodality: episodes
+either finish in ~78 steps or never finish at all.
+
+### What this does to the premise
+
+LoopWatt needs K to trade accuracy against energy so a controller can spend compute where the
+task is critical. For a flow-matching VLA it does the opposite: **K=1 is cheapest in compute,
+highest in success, and lowest in energy per success.** Three axes, one winner, no trade. A
+controller has nothing to do with K here.
+
+Two consequences, and the second is the live one:
+
+1. **K is the wrong algorithmic knob for this policy family.** Candidates that genuinely buy
+   accuracy with compute: best-of-n sampling with a selector, test-time ensembling over chunks,
+   resolution, or returning to a diffusion policy where low K is visibly degraded.
+2. **Staleness is untested by anyone and is the path the project actually depends on.** Every
+   published eval runs synchronously: observe, infer, act. None injects latency. The real chain is
+   **K -> L -> d = ceil(L/dt) -> acting on stale observations -> success**, and at T_a=10 the K=8
+   and K=10 cells are already infeasible (-69 and -141 ms of slack). Those configurations have
+   never been evaluated under the delay they actually impose. `--stall-hold` exists for this.
+
+### H4 confirmed as a side effect
+
+Per-episode actuator energy is flat in K (121-128 J, no trend), but **energy per success swings
+2.4x** (172 -> 412 J) purely through the denominator: a failed attempt burns a full episode of
+actuator energy and returns nothing. That is H4 nearly verbatim, and it is the hypothesis P2
+dropped as untestable. Absolute joules still carry the uncalibrated `P_quiescent`, but the ratio
+across K does not -- it is driven by success rate, not by the power model.
+
 ## Task
 
 **Today: a stock LIBERO task.** `smolvla_libero` is fine-tuned on LIBERO's suites, so a stock task

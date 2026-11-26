@@ -1,5 +1,0 @@
-run_id,device,suite,task_id,episode,init_state,k,ta,transform,swap_cameras,action_repeat,success,steps,n_infer,lat_med_ms,lat_p99_ms,wall_s,task
-20261125_221746,mps,libero_spatial,0,0,0,2,1,vflip,0,1,0,300,300,355.91,2190.89,155.5,pick up the black bowl between the plate and the ramekin and place it on the plate
-20261125_221746,mps,libero_spatial,0,1,1,2,1,vflip,0,1,0,300,300,332.4,357.55,108.0,pick up the black bowl between the plate and the ramekin and place it on the plate
-20261125_221746,mps,libero_spatial,0,2,2,2,1,vflip,0,1,0,300,300,336.9,352.6,108.7,pick up the black bowl between the plate and the ramekin and place it on the plate
-20261125_221746,mps,libero_spatial,0,3,3,2,1,vflip,0,1,1,89,89,332.31,367.6,32.9,pick up the black bowl between the plate and the ramekin and place it on the plate

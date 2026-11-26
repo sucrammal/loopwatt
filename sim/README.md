@@ -71,6 +71,32 @@ Rows land in `results/libero_rollouts.csv`: one per episode, with success, step 
 median/p99 of the inference latencies actually paid. Power is **not** measured here — it comes from
 the Jetson grid in `../results/chunk_bench.csv`.
 
+### Watching a rollout
+
+```bash
+LIBERO_CONFIG_PATH=.libero .venv/bin/python libero_rollout.py \
+  --k 1 --ta 10 --episodes 1 --video-dir out/videos
+```
+
+Writes `out/videos/<suite>_t<task>_k<K>_ta<Ta>_ep<n>_<ok|fail>.mp4`: both cameras side by side,
+rotated upright, **taken from the observation the policy was actually given** rather than from a
+separate render pass. If the video looks wrong, the policy got wrong frames — which is exactly the
+bug that cost a day here.
+
+One trial at every K:
+
+```bash
+for K in 1 2 3 4 5 6 7 8 9 10; do
+  LIBERO_CONFIG_PATH=.libero .venv/bin/python libero_rollout.py \
+    --k $K --ta 10 --episodes 1 --video-dir out/videos
+done
+```
+
+Every episode index maps to a fixed initial state, so `--episodes 1` is the *same* starting
+condition at every K and the videos are directly comparable.
+
+Recording costs time, so `--video-episodes N` limits it to the first N episodes of a run.
+
 ### Paired design
 
 Each task ships 50 fixed initial states. Reusing the same ones across every K makes the K
@@ -80,7 +106,11 @@ K are comparable by construction.
 
 ## Gotchas found the hard way
 
-- **Flip the images.** `obs["agentview_image"][::-1]`. Silent failure otherwise.
+- **Rotate the images 180 degrees, not a vertical flip.** `obs["agentview_image"][::-1, ::-1]`.
+  The source of truth is `lerobot/sim/integrations/utils.py::canonical_observation`: *"With
+  `flip_images`, images are rotated by 180 degrees, as LIBERO needs."* A vertical flip alone
+  leaves the scene mirrored left-right, looks perfectly plausible to a human, raises no error,
+  and cost ~40 points of success rate here before it was caught.
 - **Settle before acting.** Objects are dropped into place on reset; step ~10 no-ops first or the
   first observations show a scene still in motion.
 - **The shipped preprocessor pins `device="cuda"`.** Override it or every batch lands on a device
@@ -90,3 +120,33 @@ K are comparable by construction.
 - **`spawn`, not `fork`,** for parallel workers. GL contexts do not survive `fork` on macOS.
 - **`n_action_steps` ships as 1**, meaning the checkpoint replans every control step. At 20 Hz that
   is a 50 ms deadline and ~300 inferences per episode. Raise it.
+
+
+## Known-good reference, so a broken harness is obvious
+
+Published numbers for `HuggingFaceVLA/smolvla_libero` on LIBERO-Spatial, used here as the target a
+correct harness must reproduce (sources below -- third-party reproductions, not the SmolVLA paper):
+
+| setting | success | n |
+|---|---|---|
+| `n_action_steps=1`, `num_steps=1` | 81.5% | 200 |
+| `n_action_steps=1`, `num_steps=10` ("official-style default") | 75.5% | 200 |
+| `n_action_steps=10`, released checkpoint, all 10 tasks | 80.0% | 100 |
+| `n_action_steps=10`, released checkpoint, **task 0 only** | **10/10** | 10 |
+
+That last row is the sharpest single check: task 0 at `n_action_steps=10` should be near-perfect.
+Anything in the 30-40% range means a preprocessing bug, not a tuning choice.
+
+**Flow-step ablation** (`n_action_steps=10`, same source): success *falls* as `num_steps` rises --
+1 -> 80.5%, 2 -> 74.0%, 4 -> 66.0%, 10 -> 65.5%. More compute is less accurate for this policy.
+See `docs/libero_plan.md` for what that does to the premise.
+
+**`n_action_steps` ablation** (`num_steps=1`): 1 -> 81.5%, 2 -> 78.5%, 5 -> 82.0%, 10 -> 80.5%.
+Flat within noise over that range.
+
+Other reported mismatch sources worth checking before blaming the policy: MuJoCo version (LIBERO
+issue #88 -- 3.3.3+ darkens floors; the reproduction pins 3.3.2, this venv has 3.8.1), camera key
+mismatches (LeRobot #2731), and an init-state cap when batching evals (LeRobot #2850).
+
+Sources: [zuoxingdong's reproducible eval notes](https://huggingface.co/blog/zuoxingdong/smolvla-libero-spatial-eval),
+[zkhong-kkk/smolvla-libero-finetuning](https://github.com/zkhong-kkk/smolvla-libero-finetuning).
