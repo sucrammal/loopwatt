@@ -1,0 +1,10 @@
+device,res,cameras,rounds,samples,l_k1_ms,l_k1_iqr_ms,l_k5_ms,prefix_ms,per_step_ms,d_k1,dev_rms,dev_pos,dev_rot,dev_grip,dev_x_floor,task
+mps,512,both,5,4,311.3,4.9,428.2,282.1,29.22,7,0.0,0.0,0.0,0.0,0.0,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,256,both,5,4,141.3,6.0,256.2,112.5,28.73,3,0.7168,0.5309,0.7154,0.6015,9.12,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,128,both,5,4,103.6,1.7,215.3,75.7,27.91,3,0.7628,0.3703,0.7702,0.662,9.7,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,512,agentview,5,4,192.6,2.6,308.7,163.6,29.01,4,0.78,0.5232,0.5205,1.3167,9.92,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,256,agentview,5,4,114.5,1.8,225.5,86.7,27.77,3,0.8362,0.6212,0.6809,0.5917,10.63,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,128,agentview,5,4,90.1,2.5,202.2,62.0,28.02,2,0.8641,0.4222,0.932,0.5449,10.99,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,512,wrist,5,4,187.6,1.2,309.8,157.0,30.55,4,0.673,0.4099,0.3237,1.2853,8.56,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,256,wrist,5,4,107.9,1.4,227.0,78.2,29.77,3,0.8259,0.4977,0.7906,0.6314,10.5,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,128,wrist,5,4,83.5,2.5,201.7,54.0,29.55,2,0.7669,0.45,0.8452,0.3987,9.75,pick up the black bowl between the plate and the ramekin and place it on the plate

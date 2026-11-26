@@ -1,0 +1,5 @@
+device,res,cameras,vlm_layers,rounds,samples,l_k1_ms,l_k1_iqr_ms,l_k5_ms,prefix_ms,per_step_ms,d_k1,dev_rms,dev_pos,dev_rot,dev_grip,dev_x_floor,task
+mps,512,both,16,3,2,243.9,2.3,307.0,228.2,15.76,5,0.0,0.0,0.0,0.0,0.0,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,512,both,12,3,2,235.6,2.5,287.7,222.6,13.02,5,0.0,0.0,0.0,0.0,0.0,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,512,both,8,3,2,221.9,0.7,256.9,213.1,8.75,5,0.0,0.0,0.0,0.0,0.0,pick up the black bowl between the plate and the ramekin and place it on the plate
+mps,512,both,4,3,2,206.0,7.7,226.1,201.0,5.02,5,0.0,0.0,0.0,0.0,0.0,pick up the black bowl between the plate and the ramekin and place it on the plate

@@ -115,9 +115,22 @@ actually couples.
   and power per configuration, measured on the Jetsons) remains hardware-measured; sim replaces
   stage 2 (the policy quality profile) and the closed-loop evaluation.
 - **Open question driving the next work:** which algorithmic knob couples to a power knob strongly
-  enough to beat decoupled tuning? Candidates beyond K: model/architecture choice, resolution and
-  crop, number of camera streams, chunk-boundary policy, early abort. The deadline is the coupling
-  mechanism, so the promising knobs are the ones that move **latency** a lot per unit of accuracy.
+  enough to beat decoupled tuning? **K is ruled out** — more flow steps buy sampling variance, not
+  accuracy, so K=1 is cheapest *and* best. **Every latency knob is also closed** on this checkpoint:
+  resolution, camera subset and VLM depth each score 0/10 at d=0, with the delay removed, so the
+  loss is pure accuracy. The prefix is the SigLIP vision encoder, so VLM depth 16→4 moves it only
+  12%.
+
+  **The binding constraint is staleness, and the budget is ~500 ms.** The first staleness sweep
+  measured a naive async time base — executing chunk index 0 of a chunk computed from a d-step-old
+  observation, which replays an action meant for d steps ago. Aligned (index d, what hardware does)
+  the curve is **flat at 6–7/10 to d=10** and collapses at d=14. It is staleness and not the chunk
+  deadline: `d=5, T_a=4` stalls every chunk and scores 7/10, while `d=14, T_a=20` never stalls and
+  scores 0/10. So `L ≤ T_a·dt` does not bind in sim, and stalling is nearly free. Full tables in
+  [`docs/libero_plan.md`](docs/libero_plan.md) ("the async baseline was mis-specified").
+  Current order of work: delay-tolerance knobs past d=10 — RTC guidance at d≥14 (free, running),
+  then action blending, then the retrain-gated ones (training-time RTC, delay conditioning,
+  `n_obs_steps` > 1).
 
 **The policy changes too.** Sim runs `HuggingFaceVLA/smolvla_libero` (SmolVLA fine-tuned on
 LIBERO), not a diffusion policy. K survives the change — it becomes `num_steps`, the flow-matching

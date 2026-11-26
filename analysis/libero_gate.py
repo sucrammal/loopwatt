@@ -111,10 +111,16 @@ def main():
         print("INCONCLUSIVE: need at least two K values.")
         return
     (k0, _, _, lo0, hi0), (k1, _, _, lo1, hi1) = rates[0], rates[-1]
-    monotone = all(rates[i][1] / rates[i][2] <= rates[i + 1][1] / rates[i + 1][2] + 1e-9
-                   for i in range(len(rates) - 1))
+    # Either direction counts. For SmolVLA the published flow-step ablation has success FALLING
+    # with K (80.5 / 74.0 / 66.0 / 65.5 at num_steps 1/2/4/10), which is still K pricing into
+    # success -- it just means more compute is not more accuracy for this policy family.
+    r = [x[1] / x[2] for x in rates]
+    up = all(r[i] <= r[i + 1] + 1e-9 for i in range(len(r) - 1))
+    down = all(r[i] >= r[i + 1] - 1e-9 for i in range(len(r) - 1))
+    monotone = up or down
+    direction = "rising" if up and not down else "falling" if down and not up else "flat"
     separated = hi0 < lo1 or hi1 < lo0
-    print(f"  monotone in K:            {'yes' if monotone else 'no'}")
+    print(f"  monotone in K:            {'yes (' + direction + ')' if monotone else 'no'}")
     print(f"  endpoints separated:      {'yes' if separated else 'no'} "
           f"(K={k0} [{lo0:.1%}, {hi0:.1%}] vs K={k1} [{lo1:.1%}, {hi1:.1%}])")
     if monotone and separated:

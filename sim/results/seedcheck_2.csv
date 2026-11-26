@@ -1,0 +1,4 @@
+run_id,device,suite,task_id,episode,init_state,seed,k,ta,success,steps,n_infer,stall_steps,lat_med_ms,lat_p99_ms,e_mech_j,e_brake_j,s_tau2,t_active_s,e_actuator_j,servo_spec,wall_s,task
+20261125_230606,mps,libero_spatial,0,0,0,1234,4,10,1,88,9,0,430.3,1395.64,29.709901,55.030341,8963.745735,4.4,138.7467,panda_nominal,13.7,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_230606,mps,libero_spatial,0,1,1,1235,4,10,1,74,8,0,428.55,510.17,30.017169,54.785089,7171.132964,3.7,122.0493,panda_nominal,8.9,pick up the black bowl between the plate and the ramekin and place it on the plate
+20261125_230606,mps,libero_spatial,0,2,2,1236,4,10,0,280,28,0,434.16,487.71,83.871154,99.575433,29615.596133,14.0,430.8779,panda_nominal,25.7,pick up the black bowl between the plate and the ramekin and place it on the plate
