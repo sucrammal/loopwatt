@@ -29,3 +29,6 @@ logs/
 
 # backups written by bench/backfill_board.py when it migrates a results CSV in place
 *.bak
+
+# crapper / dryer / mutator snapshots (regenerate with the tools; not source)
+.metrics/

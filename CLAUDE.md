@@ -1,0 +1,240 @@
+# LoopWatt
+
+COMS 6998 (AI-Native Computing), Fall 2026 — Shawn Kathuria, Mikul Saravanan, Shiyao (Marcus) Lam.
+
+A runtime controller picks, once per action chunk, a diffusion policy's denoising steps **K**,
+execution horizon **T_a**, and the device's power state **S**, from the current task phase and the
+remaining timing slack. The metric is **energy per successful task** — compute plus actuator energy,
+over all attempts including failures, divided by successes. That denominator is the whole point: a
+cheap inference that drops the peg costs a full retry, so joules-per-inference ranks configurations
+wrongly.
+
+**Write-ups live in a separate repo:** [`sucrammal/LoopWatt-documentation`](https://github.com/sucrammal/LoopWatt-documentation),
+checked out locally at `../LoopWatt-documentation`. It holds the proposal, P1, and the P2 update for
+Prof. Wan as LaTeX. **This** repo holds code, data and analysis. When a number changes, it changes
+here first and the documentation repo cites it — never the reverse.
+
+| | |
+|---|---|
+| Project in one page | [`docs/overview.md`](docs/overview.md) |
+| P1 method and what each gate returned | [`docs/P1_guide.md`](docs/P1_guide.md) |
+| P1 results: on-arm trials, async engine | [`docs/P1_results.md`](docs/P1_results.md) |
+| Latest checkpoint review (2026-11-18) | [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
+| Training-config bugs and retrain commands | [`docs/retrain_brief_v2.md`](docs/retrain_brief_v2.md) |
+| Jetson environments (two, both required) | [`jetson/README.md`](jetson/README.md) |
+
+---
+
+## Hypotheses
+
+Use the **proposal's** numbering (`../LoopWatt-documentation/proposal/proposal.tex`). P2 silently
+renumbered these into "H1 joint / H2 phase-aware / H3 offline proxy", which is *not* the same set and
+has caused confusion across three documents. If you are writing something that cites a hypothesis,
+cite the proposal's.
+
+- **H1 (coupling).** The energy-optimal power state changes with K and T_a, and the optimal
+  (K, T_a, S) differs across phases, so independent tuning misses savings. Reported as the per-phase
+  decoupling gap `E_decoupled − E_joint`, labelled by which constraint binds (deadline, staleness, or
+  neither).
+- **H2 (savings).** LoopWatt has lower `E_succ` than baselines 0 (best static) and 4 (decoupled).
+  Falsified if the 95% bootstrap interval on the difference includes zero.
+- **H3 (no cost to success).** Success rate within a margin δ of Static-Max, δ fixed from pilot data.
+- **H4 (actuator energy matters).** A meaningful share of savings comes from fewer or shorter
+  attempts, so SoC-only accounting misranks configurations. *P2 dropped this; it is the one that
+  matters most at a 20% success rate, and it is reinstated.*
+
+---
+
+## Where the project has been
+
+### P1 (Oct 26) — hardware profile, six pre-committed gates
+
+| Gate | Outcome |
+|---|---|
+| G1a fixed config feasible | Failed in PyTorch (K=16 is 671 ms against a 533 ms chunk); **passed** via the TensorRT U-Net hybrid (~128 ms, d=4) |
+| G1b coupling exists | **Passed** — 4 distinct states win across the PyTorch grid, 3 across TensorRT |
+| G2 DVFS vs race-to-idle | **DVFS wins.** `50W@408` cheapest in 8 of 12 cells; P_idle barely moves (7.7–9.8 W) while P_busy more than doubles |
+| G3 switching granularity | **Never run.** No `τ_sw`, so no evidence per-phase switching is cheap enough to do — which H1 and H2 both assume |
+| G4 TensorRT usable | **Passed** as a hybrid |
+| G5 policy ≥ 12/20 | **Failed** — 0/10, 1/10, 3/10; every block fails at the same phase |
+| G6 tegrastats calibrated | **Never evaluated.** No INA260 rig, so all power is uncalibrated module-rail `tegrastats` and actuator energy is unmeasured (H4 untestable) |
+
+### P2 (Nov 13) and the checkpoint audit (Nov 18)
+
+Full detail in [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md). The load-bearing
+results, all recomputed from committed CSVs:
+
+- **Held-out generalisation gap 4.73×** (`e_gt`, 15 held-out episodes vs training). It *widened* from
+  v1's 3.19× — the retrain did not improve generalisation.
+- **K buys +0.28% held-out** against −8.96% on training episodes. Sampling error is only **9.9%** of
+  held-out error (32.4% of training error), so K's best case is a tenth of the problem.
+- **Drift gain < 1 in every phase** (0.647 insert … 0.839 release); K changes it by nothing
+  (0.709 vs 0.714). The policy corrects its own drift; it does not amplify.
+- **Ladder: 4/20** full successes, Wilson [8.1%, 41.6%]. All loss in two transitions —
+  over-slot→contact 9/16, contact→insert 4/9. Task solved except the last two centimetres.
+- **Power plateau is real**: `50W/306` vs `50W/408` = 0.011 ± 0.011 W (1.0 SE, indistinguishable);
+  408→510 = 0.069 ± 0.011 W (6.5 SE, resolved). Median within-cell sd across 96 replicated AGX cells
+  is **0.024 W** — that is the measurement floor for any power claim here.
+
+**Three P2 numbers did not survive the audit, all in the same direction:**
+
+1. The per-phase delay profile ("approach +35% at d=6, insert +10%") came from the **training**
+   sweep, and the +35% is at d=8. Held-out: approach +28.9%, insert +19.9% — **1.45×, not 3.5×**.
+2. "Insert is delay-insensitive" is an **overfitting artifact**. On training episodes it saturates
+   (+9.8% at d=6, +11.0% at d=16); on held-out it climbs to +53.8%.
+3. The 8.01 W headline is the best *runtime-switchable* state. `MODE_15W_gpu306 K=4 T_a=32` runs at
+   **7.31 W**, 8.6% cheaper, excluded only by a `live` regex in `join_table.py`.
+
+---
+
+## Where we are now (2026-11-25): pivoting to simulation
+
+Two findings force the pivot.
+
+**1. The power knobs are not coupled enough to pay.** The argmin power state does move with (K, T_a)
+— 4 distinct optima on the AGX, 4 on the Orin Nano — which is H1's mechanism. But
+`E_decoupled − E_joint` is **0.080 W (1.0%) on the AGX** and **0.138 W (2.6%) on the Nano**.
+Decoupled tuning captures 97–99%. The mechanism is now understood: the coupling runs through
+*latency*, and latency acts by **excluding** low clocks via the chunk deadline
+(`L > T_a × 33.3 ms` predicts stalls on 96/96 Nano cells, zero disagreements), not by shifting the
+optimum smoothly. Once K is low enough that the deadline stops binding, every clock in the plateau is
+equivalent and joint tuning has nothing left to find.
+
+**2. The offline evaluation cannot price K, and the real task cannot be solved.** The policy at
+maximum algorithmic budget still failed the eval task (4/20). Both offline metrics are invariant to K
+— `e_gt` moves +0.28%, and `e_joint` only measures whether the sampler moved, not whether it moved
+somewhere right. A proxy that cannot distinguish configurations cannot drive a controller.
+
+**Therefore:** move the experiment into **LIBERO** simulation, and search for a knob pair that
+actually couples.
+
+- Sim removes the two things that blocked every measurement: a 20% success rate that made
+  `E_succ` dominated by its denominator, and n=20 trials when separating 20% from 40% needs ~100 per
+  arm. LIBERO gives n=200+ per cell at no bench cost.
+- The hardware grid **stays real**. Simulated watts cannot support an energy claim. Stage 1 (latency
+  and power per configuration, measured on the Jetsons) remains hardware-measured; sim replaces
+  stage 2 (the policy quality profile) and the closed-loop evaluation.
+- **Open question driving the next work:** which algorithmic knob couples to a power knob strongly
+  enough to beat decoupled tuning? Candidates beyond K: model/architecture choice, resolution and
+  crop, number of camera streams, chunk-boundary policy, early abort. The deadline is the coupling
+  mechanism, so the promising knobs are the ones that move **latency** a lot per unit of accuracy.
+
+**Immediate work:** stand up LIBERO — environment, a trained policy, a delay-injection wrapper, and a
+closed-loop harness that can sweep (K, T_a, S-proxy) at n≥200. Nothing in the controller is worth
+rebuilding until a knob pair shows a decoupling gap bigger than the measurement floor.
+
+---
+
+## Hardware
+
+Two boards. **Their rows must never be pooled** — `p_mw` comes off a different rail on each
+(`AGX_MODULE` is the module only; `VDD_IN` is the whole carrier board), so the watts are not
+comparable even at identical tag, K and T_a.
+
+| | AGX Orin 64 GB | Orin Nano 8 GB (Super) |
+|---|---|---|
+| `board` column | `agx_orin` | `orin_nano` |
+| Stack | JetPack 6.0 / L4T R36.3, CUDA 12.2 | — |
+| tegrastats rail | `AGX_MODULE` | `VDD_IN` |
+| Power modes | 0 `MAXN` (GPU cap 1300.5), 1 `MODE_15W` (408), 2 `MODE_30W` (612), 3 `MODE_50W` (816) | `MAXN_SUPER` |
+| GPU clocks swept | 306–1300 MHz | 306–1020 MHz, 8 steps |
+| Status | **Borrowed** | — |
+
+Arm: SO-100 follower + leader, Feetech STS3215 ids 1–6, calibrations `my_follower` / `my_leader`.
+Cameras `front` (overhead) and `wrist`, MJPG 640×480 @ 30 fps, addressed by `/dev/v4l/by-id/` path,
+exposure and white balance locked by `robot/camsettings.sh`.
+
+### Rules for the boards
+
+- **The AGX is borrowed.** No `apt upgrade`, no reflashing, no tokens left on disk. Always restore it
+  on exit — MAXN, clocks unpinned, EMC unlocked, fan back to `nvfancontrol`. `bench/run_grid.sh`
+  traps `EXIT INT TERM HUP` to do this; any new long-running board script must do the same. `HUP`
+  matters: an unattended run must restore the board if the SSH session drops.
+- **Two Python environments on the AGX, both required.** `~/lerobot/.venv` (3.12, CPU-only torch) for
+  recording and teleop; `~/lw310` (3.10, NVIDIA JetPack GPU torch) for `bench/` and inference. The
+  split exists because NVIDIA's GPU wheel for JetPack 6.0 is 3.10-only and LeRobot needs 3.12. See
+  [`jetson/README.md`](jetson/README.md) before touching either.
+- **Hold `/tmp/lw_gpu.lock` for anything that loads the GPU.** A benchmark and a probe running
+  concurrently silently contaminated a grid point once (`grid_defects.py`, defect 2). If you add a
+  script that runs a GPU workload, it takes the lock.
+- **Never trust that a power-state write took effect.** Verify it read back, and prefer an acceptance
+  test stated in advance: a capped point counts as different from its uncapped twin only if it
+  differs by more than the replicate scatter. An EMC sweep once produced 108 cells that were within
+  0.3% of their controls because the cap never applied (`grid_defects.py`, defect 1).
+
+---
+
+## Data and results
+
+- **Datasets and checkpoints live on the Hugging Face Hub under the private `loopwatt` org, never in
+  git.** They are private because people move through the background of the overhead camera.
+- Small result CSVs are committed. Large raw traces go in `results/raw/` (git-ignored).
+- **Every row carries its provenance**: `board`, engine, precision, power-state tag, K, T_a, horizon,
+  crop, power source, temperature. That is what lets rows from different sessions share one file.
+- **Power-state tags are `<mode>_gpu<MHz>`** — `MODE_50W_gpu612`, `MAXN_gpumax`, `MAXN_SUPER_gpu408`.
+- **Filter by `board` in any analysis that reads `chunk_bench.csv`.** Use
+  `grid_defects.select_board` / `select_board_df`; do not re-implement the rule. Note that
+  `MAXN_SUPER_*` matches `^MAXN`, so an unfiltered "live state" regex adopts Nano rows as AGX states —
+  this actually happened and is documented as defect 3.
+- **Known data defects are declared in `analysis/grid_defects.py`, not fixed by editing raw CSVs.**
+  Raw measurements stay as recorded; the exclusion and its reasoning live in code where they are
+  reviewable. Add new defects there.
+- `bench/backfill_board.py` is the template for migrating a results CSV: infer, **cross-check against
+  independent signals, refuse to write on disagreement**, keep a backup, stay idempotent.
+
+---
+
+## Analysis discipline
+
+These are not style preferences. Each one is here because its absence cost us a result.
+
+- **Recompute, don't inherit.** Numbers come from the committed CSVs, not from the last write-up.
+  Three P2 figures did not survive the first real audit.
+- **A difference with no error bar is not a finding.** Compare every effect against the replicate
+  scatter (0.024 W median on the AGX). The Orin Nano grid has **no replicates** — one run per cell —
+  so its argmin margins (0.001–0.132 W) are suggestive, not established.
+- **Say what a metric compares against and what it structurally cannot see**, before quoting a value.
+  `e_joint` compares the policy against *itself* at high K, so it measures self-consistency and
+  cannot tell a good action from a confident wrong one. `e_gt` compares against the human's recorded
+  action, which is better, but it is teacher-forced and resets every frame, so it cannot see
+  compounding. Neither can see closed-loop outcome.
+- **Separate measured from inferred.** "Held-out error is 4.73× training" is measured. "Dataset size
+  is the constraint" is an inference with named alternatives (coverage, capacity, an unobserved
+  latent). State the alternatives and the one experiment that separates them.
+- **Never quote a training-split number as if it were held-out.** This is how retraction 1 and 2
+  happened.
+- **State the acceptance gate before running the experiment.** A gate written afterwards is a
+  rationalisation. "Ten trials; the gate is the 70–85% band" is a gate; "see if it improves" is not.
+- **Report n and an interval on every rate.** At n=20 a 95% Wilson interval is ±20–25 points; most
+  comparisons we want are not separable at that n, and saying so is part of the result.
+
+---
+
+## Code
+
+The repo's existing style is good; match it rather than inventing a new one.
+
+- **Every number in a report regenerates from `analysis/`.** If a figure cannot be reproduced by
+  running a script against a committed CSV, it does not go in a document.
+- **Docstrings explain *why*, not *what*.** The valuable ones here record a decision and the trap it
+  avoids — see `analysis/stale_sweep.py` (why both errors share one reference),
+  `jetson/README.md` (why pip's OpenCV and not JetPack's), `robot/so_follower_load.py` (why `name` is
+  deliberately not overridden). Keep that standard.
+- **Lean over clever, and lean over complete.** Prefer stdlib; the boards have constrained
+  environments and the workstation's default `python3` has no numpy. Don't add a dependency for one
+  function. Don't build configurability nobody asked for.
+- **Scripts take arguments, not edits.** Anything someone would want to change twice is a flag with a
+  sensible default.
+- **Fail loudly on an ambiguous state.** `select_board` raises on an unknown board rather than
+  returning an empty frame, because empty reads downstream as "no feasible configuration".
+  `chunk_bench.py` refuses to append when the header does not match, because a silent column shift
+  corrupts the whole file.
+- **Comment the pin, not the obvious.** The LeRobot commit pin `53feaef3`, the diffusers 0.33.1 pin,
+  the Python 3.10 patch — each has a reason recorded next to it. New pins get the same.
+
+### Git
+
+- Commit messages are lowercase-area-prefixed and say what changed and why it matters:
+  `robot: do not override \`name\`, it is where calibration lives`. Match that.
+- Small CSVs are committed with the code that produced them, in the same commit.
+- Don't commit or push unless asked.
