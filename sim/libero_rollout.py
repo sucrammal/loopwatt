@@ -25,7 +25,9 @@ changes per-inference energy.
 """
 
 import argparse
+import collections
 import csv
+import math
 import random
 import time
 from pathlib import Path
@@ -45,6 +47,8 @@ REPO = "HuggingFaceVLA/smolvla_libero"
 RES = 256   # the checkpoint's declared input size
 
 FIELDS = ["run_id", "device", "suite", "task_id", "episode", "init_state", "seed", "k", "ta",
+          "res", "cameras", "vlm_layers", "rtc", "rtc_sched", "rtc_weight",
+          "async_mode", "delay_ms", "d", "mean_staleness",
           "success", "steps", "n_infer", "stall_steps", "lat_med_ms", "lat_p99_ms",
           "e_mech_j", "e_brake_j", "s_tau2", "t_active_s", "e_actuator_j", "servo_spec",
           "wall_s", "task"]
@@ -80,13 +84,67 @@ def seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
 
 
-def load_policy(k, ta, device):
+def truncate_vlm(policy, n):
+    r"""Keep only the first n layers of the VLM and the action expert. The depth knob.
+
+    This is early exit without the training. DeeR-VLA (arXiv 2411.02359) gets 5.2-6.5x off the
+    LLM by attaching exits to intermediate layers and solving thresholds from a compute budget --
+    but that needs a multi-exit training run. The crude version is free: `SmolVLMWithExpertModel`
+    already truncates by plain list slicing when `num_vlm_layers` is set, and `get_model_layers`
+    recomputes the VLM-to-expert pairing from the two counts on every forward. So truncating
+    **both** stacks to n keeps `multiple_of = n // n = 1`, which is the pairing the checkpoint was
+    trained with -- layer i of the VLM against layer i of the expert -- just stopped early.
+
+    Truncating only the VLM would give `multiple_of = 0` and silently re-index the expert layers,
+    which is why both are cut together.
+
+    Unlike every other knob here this one scales BOTH halves of the cost: the prefix and the
+    per-step expert. It is also the one most likely to fail outright, because `action_out_proj`
+    was trained on the features of the last layer and now reads layer n-1 instead. That is the
+    experiment: does the policy degrade gracefully with depth, or fall off a cliff?
+    """
+    vwe = policy.model.vlm_with_expert
+    text = vwe.get_vlm_model().text_model
+    have = len(text.layers)
+    if not 0 < n <= have:
+        raise SystemExit(f"--vlm-layers must be in 1..{have}, got {n}")
+    text.layers = text.layers[:n]
+    vwe.lm_expert.layers = vwe.lm_expert.layers[:n]
+    vwe.num_vlm_layers = n
+    vwe.num_expert_layers = n
+    return have
+
+
+def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=None,
+                vlm_layers=None):
     from lerobot.policies.factory import make_pre_post_processors
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
     policy = SmolVLAPolicy.from_pretrained(REPO)
     policy.config.num_steps = k
     policy.config.n_action_steps = ta
+    if res:
+        # The resolution knob. SmolVLM2's prefix is dominated by vision tokens, which scale with
+        # this, so it is the only knob on the 288 ms prefix that needs no retraining. The
+        # checkpoint's own value is 512; anything else is out of distribution by construction.
+        policy.config.resize_imgs_with_padding = (res, res)
+    if rtc:
+        from lerobot.configs.types import RTCAttentionSchedule
+        from lerobot.policies.rtc.configuration_rtc import RTCConfig
+
+        # mode="guided" is the inference-time Jacobian guidance, which needs no RTC-trained
+        # checkpoint; mode="trained" would. execution_horizon is set per episode to T_a.
+        # The schedule decides how the guidance weight falls off past the d committed actions:
+        # ZEROS holds only those and guides nothing else, ONES holds everything to the horizon,
+        # LINEAR and EXP decay between. That is how hard continuity is enforced.
+        kw = {} if rtc_sched is None else {
+            "prefix_attention_schedule": RTCAttentionSchedule(rtc_sched.upper())}
+        policy.config.rtc_config = RTCConfig(enabled=True, mode=rtc, execution_horizon=ta,
+                                             max_guidance_weight=rtc_weight, **kw)
+        policy.init_rtc_processor()
+    if vlm_layers:
+        had = truncate_vlm(policy, vlm_layers)
+        print(f"VLM depth: {had} -> {vlm_layers} layers (VLM and expert both)")
     policy.to(device).eval()
     # The shipped preprocessor pins device="cuda"; without the override every batch lands on a
     # device the policy is not on.
@@ -113,6 +171,101 @@ def to_batch(obs, task_text):
     return out
 
 
+CAMS = {"both": (), "agentview": ("observation.images.image2",),
+        "wrist": ("observation.images.image",)}
+
+
+def sync(device):
+    if device == "mps":
+        torch.mps.synchronize()
+    elif device == "cuda":
+        torch.cuda.synchronize()
+
+
+class QueuedPolicy:
+    """The policy's own action queue: observe, infer a chunk, execute T_a of it, repeat.
+
+    This is what every published eval does and what `select_action` implements internally. The
+    cameras are dropped AFTER the preprocessor, not before: the normalizer is built from the
+    checkpoint's declared input features and wants every one of them, while `prepare_images`
+    keeps whatever keys survive and (with empty_cameras=0) does not pad for the missing ones. So
+    dropping late is what actually removes the camera's vision tokens from the prefix.
+    """
+
+    def __init__(self, policy, pre, post, ta, drop=()):
+        self.policy, self.pre, self.post, self.ta, self.drop = policy, pre, post, ta, drop
+
+    def reset(self):
+        self.policy.reset()
+
+    def act(self, batch):
+        """Returns (action, did_infer, index within the executed chunk)."""
+        fresh = self.policy.count_queued_actions() == 0
+        b = {k: v for k, v in self.pre(batch).items() if k not in self.drop}
+        with torch.inference_mode():
+            action = self.post(self.policy.select_action(b))
+        idx = 0 if fresh else self.ta - self.policy.count_queued_actions() - 1
+        return action, fresh, idx
+
+
+class RtcPolicy(QueuedPolicy):
+    r"""Real-time chunking: the same pipeline, but each chunk is conditioned on the one it replaces.
+
+    WHY THIS IS THE KNOB THAT MATTERS. Staleness is not a nuisance here, it is the binding
+    constraint: success goes 7/10 at d=0 to 0/10 at d>=5 (results/staleness.csv), and measured
+    latency puts the real operating point at d=7. Plain chunking has no mechanism for this -- each
+    chunk is drawn independently, so the arm jumps whenever a new chunk disagrees with the one it
+    is already executing. RTC makes the new chunk an inpainting problem: the actions already
+    committed during inference are held fixed and the rest is guided toward continuity with them.
+    It buys delay tolerance with compute, which is the direction K refused to go.
+
+    `select_action` asserts RTC is off, so the chunk schedule has to be ours. The alignment is the
+    whole of it, and it is easy to get wrong:
+
+      - Chunk index 0 is the step at which inference was LAUNCHED, not the step it is used at.
+        Inference takes d steps, so indices 0..d-1 are executed from the PREVIOUS chunk while
+        this one is still being computed. Those are what `inference_delay=d` holds fixed.
+      - We therefore execute indices d .. d+T_a-1 of each chunk, which needs d + T_a <= chunk_size.
+      - The next chunk is launched T_a steps later, so its index 0 is this chunk's index T_a:
+        `prev_chunk_left_over = prev[:, T_a:]`.
+
+    Guided RTC differentiates through the denoiser, so this path uses `no_grad` and NOT
+    `inference_mode` -- an inference-mode tensor cannot be made to require grad, and the
+    `enable_grad` inside RTCProcessor cannot escape it.
+    """
+
+    def __init__(self, policy, pre, post, ta, d, drop=()):
+        super().__init__(policy, pre, post, ta, drop)
+        self.d = d
+        if d + ta > int(policy.config.chunk_size):
+            raise SystemExit(f"RTC needs d + T_a <= chunk_size: {d} + {ta} > "
+                             f"{policy.config.chunk_size}")
+        self.reset()
+
+    def reset(self):
+        self.policy.reset()
+        self.prev = None          # previous chunk, model space, index 0 = its launch step
+        self.queue = []
+
+    def act(self, batch):
+        fresh = not self.queue
+        if fresh:
+            b = {k: v for k, v in self.pre(batch).items() if k not in self.drop}
+            prefix = None if self.prev is None else self.prev[:, self.ta:]
+            with torch.no_grad():
+                chunk = self.policy.predict_action_chunk(
+                    b, inference_delay=self.d, prev_chunk_left_over=prefix,
+                    execution_horizon=self.ta)
+            # The postprocessor is documented upstream as free to modify its argument in place,
+            # and `prev` has to survive in model space to be next chunk's RTC prefix, so the
+            # queue gets clones rather than views into it.
+            self.prev = chunk.detach()
+            window = self.prev[:, self.d:self.d + self.ta].transpose(0, 1)
+            self.queue = [row.clone() for row in window]
+        idx = self.ta - len(self.queue)
+        return self.post(self.queue.pop(0)), fresh, idx
+
+
 def frame_of(obs):
     """What the policy sees, upright: both cameras side by side, rotated 180 like LIBERO needs.
 
@@ -125,34 +278,59 @@ def frame_of(obs):
     return np.concatenate(tiles, axis=1) if tiles else None
 
 
-def run_episode(env, policy, pre, post, task_text, max_steps, device, dt, stall_hold,
+def run_episode(env, actor, task_text, max_steps, device, dt, d,
                 frames=None, seed=None):
-    policy.reset()
+    """One episode under the asynchronous splice model.
+
+    ASYNC EXECUTION, STATED EXACTLY. On the real arm the policy computes chunk n+1 while the arm
+    is still executing chunk n. Inference takes d = ceil(L/dt) control steps, so by the time a
+    chunk is ready, the observation it was computed from is d steps old. Every action in that
+    chunk is therefore at least d steps stale, and action i of the chunk is (d + i) steps stale
+    when it executes.
+
+    That is the whole of it: **async execution is computing the chunk from a d-step-old
+    observation.** Simulating it does not need threads -- it needs a delay line. We keep a ring
+    buffer of the last d+1 observations and always hand the policy the oldest one. On steps where
+    the action queue is warm the observation is ignored anyway, so feeding the stale one
+    unconditionally is exactly right and costs nothing.
+
+    STALLS. Inference for chunk n+1 must start d steps before chunk n runs out, i.e. at
+    T_a - d steps into the chunk. If d > T_a that moment is before the chunk began, the pipeline
+    cannot keep up, and the arm holds its last pose for (d - T_a) steps per chunk. Holding burns
+    actuator energy and makes no progress -- see sim/servo_power.py.
+
+    d=0 reproduces the synchronous loop every published eval uses, which is the baseline this is
+    measured against.
+    """
+    actor.reset()
     if seed is not None:
         seed_everything(seed)
     obs, _ = env.reset(seed=seed)
-    inner = env._env.env                      # the raw robosuite env, for torques
-    idx = joint_indexes(env._env)
+    inner_idx = joint_indexes(env._env)
     acc = ActuatorEnergy(dt)
 
-    lat, success, steps, stalls = [], False, 0, 0
+    # Delay line: obs_buf[0] is the observation d steps ago once it has filled.
+    obs_buf = collections.deque([obs], maxlen=max(1, d + 1))
+    stall_per_chunk = max(0, d - actor.ta)
+
+    lat, success, steps, stalls, stale_sum, n_act = [], False, 0, 0, 0, 0
     last_gripper = -1.0
     for steps in range(1, max_steps + 1):
-        fresh = policy.count_queued_actions() == 0
         t0 = time.perf_counter()
-        with torch.inference_mode():
-            action = post(policy.select_action(pre(to_batch(obs, task_text))))
-        if device == "mps":
-            torch.mps.synchronize()           # MPS is async; without this we time nothing
-        elif device == "cuda":
-            torch.cuda.synchronize()
+        action, fresh, idx = actor.act(to_batch(obs_buf[0], task_text))
+        sync(device)
         if fresh:
             lat.append((time.perf_counter() - t0) * 1000.0)
+
+        # Staleness actually paid by this action: d plus its index within the chunk.
+        stale_sum += d + idx
+        n_act += 1
 
         a = action.squeeze(0).cpu().numpy()
         last_gripper = float(a[-1])
         obs, _, terminated, _, info = env.step(a)
-        tau, qvel = read_tau_qvel(env._env, idx)
+        obs_buf.append(obs)
+        tau, qvel = read_tau_qvel(env._env, inner_idx)
         acc.add(tau, qvel, phase="", stalled=False)
         if frames is not None:
             frames.append(frame_of(obs))
@@ -161,14 +339,12 @@ def run_episode(env, policy, pre, post, task_text, max_steps, device, dt, stall_
             success = bool(info.get("is_success", False))
             break
 
-        # Deadline stall: the async splice engine computes chunk n+1 while executing chunk n. If
-        # inference is slower than the chunk, the arm holds its last pose and burns actuator
-        # energy for no progress. stall_hold is how many steps that is, from the measured L.
-        if fresh and stall_hold:
+        if fresh and stall_per_chunk:
             hold = np.array([0, 0, 0, 0, 0, 0, last_gripper], dtype=np.float32)
-            for _ in range(stall_hold):
+            for _ in range(stall_per_chunk):
                 obs, _, terminated, _, info = env.step(hold)
-                tau, qvel = read_tau_qvel(env._env, idx)
+                obs_buf.append(obs)
+                tau, qvel = read_tau_qvel(env._env, inner_idx)
                 acc.add(tau, qvel, phase="", stalled=True)
                 stalls += 1
                 if frames is not None:
@@ -178,7 +354,37 @@ def run_episode(env, policy, pre, post, task_text, max_steps, device, dt, stall_
             if terminated:
                 success = bool(info.get("is_success", False))
                 break
-    return success, steps, lat, stalls, acc, len(idx)
+    mean_stale = stale_sum / max(n_act, 1)
+    return success, steps, lat, stalls, acc, len(inner_idx), mean_stale
+
+
+def measure_latency_ms(actor, suite, a, max_steps):
+    """Median inference latency for this configuration, measured before the sweep starts.
+
+    Measured once rather than per-episode so that d is constant within a cell. A d that drifts
+    with machine load would confound staleness with whatever else the box was doing.
+
+    The probe runs the PLAIN chunked actor even when the sweep will use RTC, because RTC's own d
+    is what we are trying to compute and the two would be circular. RTC's guidance costs real
+    extra time, so under `--rtc` the resolved d is a lower bound; the per-episode `lat_med_ms`
+    column records what RTC actually took, and the two should be compared afterwards.
+    """
+    env = LiberoEnv(task_suite=suite, task_id=a.task_id, task_suite_name=a.suite,
+                    obs_type="pixels_agent_pos", observation_width=RES, observation_height=RES,
+                    episode_index=0)
+    obs, _ = env.reset(seed=a.seed)
+    samples = []
+    for _ in range(6):
+        actor.reset()
+        t0 = time.perf_counter()
+        act, _, _ = actor.act(to_batch(obs, "probe"))
+        sync(a.device)
+        samples.append((time.perf_counter() - t0) * 1000.0)
+        obs, _, term, _, _ = env.step(act.squeeze(0).cpu().numpy())
+        if term:
+            break
+    env.close()
+    return float(np.median(samples[1:] or samples))   # drop the first, it carries warm-up
 
 
 def main():
@@ -194,9 +400,34 @@ def main():
     p.add_argument("--seed", type=int, default=None,
                    help="base seed; episode n uses seed+n. Without it the policy's sampling noise "
                         "is unseeded and a cell is not reproducible -- see seed_everything().")
-    p.add_argument("--stall-hold", type=int, default=0,
-                   help="control steps the arm holds after each inference, standing in for a "
-                        "missed deadline. 0 = synchronous, which is what published evals do.")
+    p.add_argument("--async-delay", default="off",
+                   help="off = synchronous (what every published eval does); measured = derive "
+                        "d from this run's own latency; or a number of MILLISECONDS to impose, "
+                        "e.g. from the Jetson grid via policy_client.TableLatency")
+    p.add_argument("--res", type=int, default=0,
+                   help="resize_imgs_with_padding, the knob on the VLM prefix. 0 keeps the "
+                        "checkpoint's own 512. See knob_screen.py for the latency each buys.")
+    p.add_argument("--cameras", default="both", choices=list(CAMS),
+                   help="drop a camera to halve the vision tokens; agentview = main only, "
+                        "wrist = eye-in-hand only")
+    p.add_argument("--rtc", default="off", choices=["off", "guided"],
+                   help="real-time chunking: condition each chunk on the one it replaces, "
+                        "holding the d actions committed during inference fixed. 'guided' is "
+                        "inference-time Jacobian guidance and needs no retrained checkpoint. "
+                        "This is the only knob that attacks staleness rather than latency.")
+    p.add_argument("--rtc-weight", type=float, default=10.0,
+                   help="RTC max_guidance_weight: how hard the new chunk is pulled toward the "
+                        "old one. The continuous knob inside RTC.")
+    p.add_argument("--rtc-schedule", default=None,
+                   choices=["ZEROS", "ONES", "LINEAR", "EXP"],
+                   help="how the guidance weight falls off past the d committed actions. ZEROS "
+                        "holds only those and guides nothing else, which separates the hard "
+                        "prefix from the soft continuity pull; ONES holds everything to the "
+                        "horizon. Default is the RTCConfig default, LINEAR.")
+    p.add_argument("--vlm-layers", type=int, default=0,
+                   help="truncate the VLM and the action expert to their first N layers (0 = all "
+                        "16). Early exit without the multi-exit training DeeR-VLA needs, and the "
+                        "only knob here that scales both the prefix and the per-step expert.")
     p.add_argument("--video-dir", default=None,
                    help="write an mp4 per recorded episode here; shows exactly the frames the "
                         "policy was given, both cameras side by side")
@@ -211,10 +442,40 @@ def main():
     dt = 1.0 / 20.0
 
     print(f"{a.suite}[{a.task_id}]  {task.language}")
-    print(f"K={a.k}  T_a={a.ta}  device={a.device}  stall_hold={a.stall_hold}  "
-          f"max_steps={max_steps}  episodes={a.episodes}")
+    print(f"K={a.k}  T_a={a.ta}  res={a.res or 'ckpt'}  cameras={a.cameras}  rtc={a.rtc}  "
+          f"device={a.device}  async={a.async_delay}  max_steps={max_steps}  "
+          f"episodes={a.episodes}")
 
-    policy, pre, post = load_policy(a.k, a.ta, a.device)
+    rtc = None if a.rtc == "off" else a.rtc
+    policy, pre, post = load_policy(a.k, a.ta, a.device, res=a.res or None, rtc=rtc,
+                                    rtc_weight=a.rtc_weight, rtc_sched=a.rtc_schedule,
+                                    vlm_layers=a.vlm_layers or None)
+    drop = CAMS[a.cameras]
+
+    # Resolve the delay once, before any episode, so every episode in a cell pays the same d.
+    delay_ms, d = 0.0, 0
+    if a.async_delay != "off":
+        if a.async_delay == "measured":
+            if rtc:
+                # `select_action` refuses to run with RTC on, so the probe cannot use it; and RTC
+                # is only ever compared against a plain cell at the SAME d, so re-deriving d per
+                # configuration would break the comparison anyway. Pass the delay explicitly.
+                raise SystemExit("--rtc needs an explicit --async-delay in ms, not 'measured': "
+                                 "RTC is compared against plain chunking at a fixed d.")
+            delay_ms = measure_latency_ms(
+                QueuedPolicy(policy, pre, post, a.ta, drop), suite, a, max_steps)
+        else:
+            delay_ms = float(a.async_delay)
+        d = int(math.ceil(delay_ms / (dt * 1000.0)))
+        print(f"async: L={delay_ms:.1f} ms -> d={d} steps (dt={dt * 1000:.1f} ms); "
+              f"stall/chunk = max(0, d - T_a) = {max(0, d - a.ta)}")
+
+    actor = (RtcPolicy(policy, pre, post, a.ta, d, drop) if rtc
+             else QueuedPolicy(policy, pre, post, a.ta, drop))
+    if rtc and d == 0:
+        print("note: RTC at d=0 has nothing committed to hold fixed, so it reduces to plain "
+              "chunking with a continuity pull. The interesting cells are d > 0.")
+
     run_id = time.strftime("%Y%m%d_%H%M%S")
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -238,13 +499,18 @@ def main():
         t0 = time.time()
         frames = [] if (a.video_dir and ep < a.video_episodes) else None
         ep_seed = None if a.seed is None else a.seed + ep
-        ok, steps, lat, stalls, acc, n_j = run_episode(
-            env, policy, pre, post, task.language, max_steps, a.device, dt, a.stall_hold,
+        ok, steps, lat, stalls, acc, n_j, mean_stale = run_episode(
+            env, actor, task.language, max_steps, a.device, dt, d,
             frames=frames, seed=ep_seed)
         n_ok += ok
         row = dict(run_id=run_id, device=a.device, suite=a.suite, task_id=a.task_id,
                    episode=ep, init_state=ep, seed="" if ep_seed is None else ep_seed,
-                   k=a.k, ta=a.ta, success=int(ok), steps=steps,
+                   k=a.k, ta=a.ta, res=a.res or int(policy.config.resize_imgs_with_padding[0]),
+                   cameras=a.cameras, vlm_layers=a.vlm_layers or 16, rtc=a.rtc,
+                   rtc_sched=(a.rtc_schedule or "LINEAR") if rtc else "",
+                   rtc_weight=a.rtc_weight if rtc else "",
+                   async_mode=a.async_delay, delay_ms=round(delay_ms, 1), d=d,
+                   mean_staleness=round(mean_stale, 2), success=int(ok), steps=steps,
                    n_infer=len(lat), stall_steps=stalls,
                    lat_med_ms=round(float(np.median(lat)), 2) if lat else "",
                    lat_p99_ms=round(float(np.percentile(lat, 99)), 2) if lat else "",
@@ -262,7 +528,7 @@ def main():
             print(f"       video -> {vd / name}  ({len(frames)} frames)")
         env.close()
         print(f"  ep {ep:<3} {'OK ' if ok else 'fail'} steps={steps:<4} infer={len(lat):<4} "
-              f"stall={stalls:<4} L_med={np.median(lat):6.1f} ms  "
+              f"stall={stalls:<4} stale={mean_stale:5.1f} L_med={np.median(lat):6.1f} ms  "
               f"E_act={row['e_actuator_j']:7.1f} J  {time.time() - t0:5.1f}s")
 
     f.close()

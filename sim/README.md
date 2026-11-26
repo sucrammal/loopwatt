@@ -97,6 +97,66 @@ condition at every K and the videos are directly comparable.
 
 Recording costs time, so `--video-episodes N` limits it to the first N episodes of a run.
 
+## Screening a candidate knob
+
+Before spending rollouts on a knob, measure what it does to latency. `knob_screen.py` sweeps
+resolution and camera subset on one frozen mid-task observation and reports
+`L = prefix + per_step * K` per cell, with no policy rollouts at all:
+
+```bash
+LIBERO_CONFIG_PATH=.libero .venv/bin/python knob_screen.py --rounds 6
+```
+
+Why this comes first: measured latency is 311 ms, i.e. `d=7` at 20 Hz, and success is already 0/10
+at `d>=5`. So a knob that does not move `L` cannot matter, whatever it does to accuracy, and that
+is answerable in seconds per cell. Results go to `results/knob_screen.csv`.
+
+Cells are measured **round-robin** across `--rounds` passes, not one at a time. Sustained MPS load
+throttles: measured sequentially, the reference cell drifted 304 -> 610 ms over fifteen cells and
+the fitted per-step cost came out non-monotonic in resolution. The `l_k1_iqr_ms` column is the
+check — the script warns if any cell's IQR exceeds 25% of its median.
+
+The `dev_*` columns compare each cell's chunk against the reference cell's in normalized action
+space, against a measured sampling-noise floor. Read them **in one direction only**: large means
+the knob changed what the policy does, small proves nothing. It is a tripwire that saves rollouts
+on dead cells, not a ranking.
+
+### The knob flags
+
+```bash
+LIBERO_CONFIG_PATH=.libero .venv/bin/python libero_rollout.py \
+  --k 1 --ta 10 --res 128 --cameras wrist --async-delay 83.5
+```
+
+| flag | knob |
+|---|---|
+| `--res N` | `resize_imgs_with_padding`; the lever on the VLM prefix, which is 91% of latency at K=1. 0 keeps the checkpoint's 512. |
+| `--cameras both\|agentview\|wrist` | drop a camera to remove its vision tokens. `agentview` = main only, `wrist` = eye-in-hand only. |
+| `--rtc guided` | real-time chunking: hold the `d` actions committed during inference fixed and guide the rest toward continuity with them. Needs an explicit `--async-delay`, because RTC is only ever compared against plain chunking at the same `d`. |
+| `--rtc-weight W` | RTC's `max_guidance_weight`, the continuous knob inside it. |
+
+Each sweep script carries, in its header, the result that motivated it and the prediction it would
+falsify. Read them in order — they are the session's reasoning, not just its commands:
+
+| script | question | output |
+|---|---|---|
+| `run_knob_sweep.sh` | resolution, cameras, RTC vs plain at d=7 | `results/knob_rollouts.csv` |
+| `run_knob_sweep2.sh` | RTC at its own latency, VLM depth, RTC's internal knobs | `results/knob_rollouts2.csv`, `results/depth_screen.csv` |
+| `run_knob_sweep3.sh` | the staleness curve with the time base **aligned** | `results/aligned_staleness.csv` |
+| `run_knob_sweep4.sh` | is the constraint the deadline (`d<=T_a`) or staleness? | `results/deadline_vs_staleness.csv` |
+| `run_knob_sweep5.sh` | does RTC guidance help past the d=10 cliff? | `results/delay_tolerance.csv` |
+
+**Do not edit a sweep script while it is running.** Bash reads scripts incrementally, so appending
+cells to a running one silently loses them — two attribution cells were lost that way and had to be
+re-run in sweep 3.
+
+Compare any set of result files, with Wilson intervals, energy per success and paired McNemar on
+every pair that differs in exactly one knob:
+
+```bash
+python ../analysis/knob_compare.py results/*.csv
+```
+
 ### Paired design
 
 Each task ships 50 fixed initial states. Reusing the same ones across every K makes the K
@@ -111,6 +171,14 @@ K are comparable by construction.
   `flip_images`, images are rotated by 180 degrees, as LIBERO needs."* A vertical flip alone
   leaves the scene mirrored left-right, looks perfectly plausible to a human, raises no error,
   and cost ~40 points of success rate here before it was caught.
+- **Align the chunk's time base to the wall clock, or you will measure a staleness cliff that is
+  not there.** A chunk computed from `obs(s)` becomes available at `s+d`, so the action for step
+  `s+d` is chunk index **d**, not index 0. Handing the policy a stale observation and letting its
+  own queue run (`QueuedPolicy`) executes index 0 and therefore replays an action intended for `d`
+  steps ago. The cost is enormous and silent: the naive model collapses between d=2 and d=5,
+  the aligned one (`RtcPolicy`) is flat at 6-7/10 to **d=10** on the same task, same delays, same
+  seeds. Both are kept — the naive one is the baseline published evals implicitly assume — but only
+  the aligned one describes hardware.
 - **Settle before acting.** Objects are dropped into place on reset; step ~10 no-ops first or the
   first observations show a scene still in motion.
 - **The shipped preprocessor pins `device="cuda"`.** Override it or every batch lands on a device

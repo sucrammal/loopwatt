@@ -93,6 +93,61 @@ T_a grid from the measured `L(K)`, not in advance.
 With `n_obs_steps = 1` there is no observation history, so the staleness constraint
 `T_a + d <= horizon - (n_obs_steps - 1)` simplifies to `T_a + d <= 50`.
 
+## Knob backlog, ranked (2026-11-25)
+
+K is degenerate for this policy (see the finding below). Replacing it is now the critical path,
+so the candidates are tracked here with the reasoning rather than as a loose list.
+
+### What K's failure teaches about choosing the next one
+
+Two requirements, both of which K violates:
+
+1. **A knob must scale the DOMINANT cost.** Measured: `L(K) = 288.4 + 37.07*K` ms, R^2 = 0.99.
+   At K=1 the fixed VLM prefix is **89%** of latency; K only scales the 37 ms/step action expert.
+   Even at its best K moves about half of total latency, and it is the minority term.
+2. **A knob must trade against something the policy needs.** K buys sampling fidelity, and for
+   behaviour cloning on near-unimodal demonstrations fidelity means variance, not accuracy.
+
+So the target is **the 288 ms prefix**, and nothing tried so far touches it.
+
+### Tier 1 -- free, available now, attacks the dominant cost
+
+| knob | why it should work | cost to try |
+|---|---|---|
+| **T_a / replan rate** | A genuine two-sided trade: small T_a = fresh observations but inference every few steps (high energy rate, tight deadline); large T_a = fewer inferences but staler actions. And T_a *sets* the deadline budget (`T_a x 50 ms`), so it couples to the power state by construction, which is what H1 needs. Published evals show it flat in success **only because none of them inject delay**. | none, already wired |
+| **Image resolution** | SmolVLM2's prefix is dominated by vision tokens, which scale with resolution. This is the only knob tried so far that moves the 288 ms term. Lower resolution degrades accuracy monotonically -- the correct direction, unlike K. | a resize |
+
+### Tier 2 -- small code work, highest payoff for the thesis
+
+| knob | why it should work | cost to try |
+|---|---|---|
+| **Camera subset, per phase** | Dropping one of two cameras roughly halves the vision tokens. It is **inherently phase-dependent**: the wrist view decides grasp and insert, the agentview decides reach and transport. A controller that drops the irrelevant camera per phase *is* the project's thesis, rather than a knob we hope turns out to be phase-dependent. | obs plumbing + a retrain check |
+| **Prefix-cache reuse rate** | Re-run the VLM every N chunks instead of every chunk, reusing the cached KV. This is G8's complementary knob: it scales the **memory-bound** half while K scales the compute-bound half, so the pair should have different optimal DVFS points. `use_cache` is already true. | expose reuse across chunks |
+
+### Tier 3 -- if Tier 1 and 2 do not yield
+
+| knob | note |
+|---|---|
+| **Temporal ensembling (ACT-style)** | Run inference *more often* and average overlapping chunk predictions. The rare knob where more compute genuinely buys accuracy; the direct inverse of T_a. |
+| **Model swap / distillation** | Discrete, large latency steps, needs training. |
+| **Best-of-n with a selector** | Trades compute for accuracy in the right direction, but needs a selector that is itself trustworthy. |
+
+### Order of work
+
+1. **T_a x staleness grid.** Free, and the deadline model already assumes this knob. The staleness
+   half is the missing piece and nobody has measured it.
+2. **Resolution.** The only lever on the 288 ms prefix.
+3. **Cameras per phase.** The one that belongs in the paper, because it is phase-dependent by
+   nature rather than by hope.
+
+### Keep in mind
+
+K's failure is a **result**, not only a setback: *for flow-matching VLAs the denoising-step knob is
+degenerate -- more compute buys variance, not accuracy* -- with a measured mechanism (3.67x sample
+sd, 4.2x on the gripper channel, 2.26x jerk) and a falsified premise behind it. It motivates why
+knob *selection* is part of the method, which strengthens the contribution rather than weakening
+it.
+
 ## The gate before any controller work
 
 P2 died because the policy was invariant to the knob the controller turns. The sim version of that
@@ -173,6 +228,476 @@ Per-episode actuator energy is flat in K (121-128 J, no trend), but **energy per
 actuator energy and returns nothing. That is H4 nearly verbatim, and it is the hypothesis P2
 dropped as untestable. Absolute joules still carry the uncalibrated `P_quiescent`, but the ratio
 across K does not -- it is driven by success rate, not by the power model.
+
+## Knob screen: the prefix is 91% of latency, and there are exactly two routes out (2026-11-29)
+
+`sim/knob_screen.py` measures a candidate knob's latency and its divergence from the checkpoint's
+own configuration on one frozen mid-task observation, with no rollouts. It exists because the
+staleness sweep appeared to collapse the decision: success is 7/10 at d=0, 4/10 at d=2
+and 0/10 at every d >= 5, while measured latency is 311 ms, i.e. d=7 -- so the policy
+looked dead at its own operating point, and the only question worth asking of a knob
+was whether it moved L enough to put d back under the cliff.
+
+**That premise was wrong** (2026-11-30): the curve was measured on a naive async time
+base, and aligned it is flat to d=10. The screen's *latency* numbers stand and its
+decomposition is what identified the vision encoder as the real cost, but the d<=2
+target it was built around is not the right target. See the 2026-11-30 section.
+
+`L = prefix + per_step * K` is solved per cell from two measured points (K=1, K=5). Cells are
+visited **round-robin** for several passes and each latency is the median across passes. That is
+not fussiness: the first version measured each cell to completion in turn and the table was
+worthless -- over fifteen cells the reference drifted from 304 ms to 610 ms and the fitted
+per-step cost came out non-monotonic in resolution, because sustained MPS load throttles and
+elapsed time inside the run aliased onto the knob.
+
+Measured, `libero_spatial[0]`, K=1, T_a=10, 5 interleaved passes (MPS, this Mac):
+
+| res | cameras | L (ms) | IQR | prefix (ms) | per step (ms) | d | dev / floor |
+|---|---|---|---|---|---|---|---|
+| 512 | both | 311.3 | 4.9 | 282.1 | 29.22 | 7 | — (reference) |
+| 256 | both | 141.3 | 6.0 | 112.5 | 28.73 | 3 | 9.1 |
+| 128 | both | 103.6 | 1.7 | 75.7 | 27.91 | 3 | 9.7 |
+| 512 | agentview | 192.6 | 2.6 | 163.6 | 29.01 | 4 | 9.9 |
+| 256 | agentview | 114.5 | 1.8 | 86.7 | 27.77 | 3 | 10.6 |
+| **128** | **agentview** | **90.1** | 2.5 | 62.0 | 28.02 | **2** | 11.0 |
+| 512 | wrist | 187.6 | 1.2 | 157.0 | 30.55 | 4 | 8.6 |
+| 256 | wrist | 107.9 | 1.4 | 78.2 | 29.77 | 3 | 10.5 |
+| **128** | **wrist** | **83.5** | 2.5 | 54.0 | 29.55 | **2** | 9.8 |
+
+Four readings, in order of how load-bearing they are:
+
+1. **`per_step` is constant at 27.8-30.6 ms across every cell.** The action expert does not care
+   about resolution or camera count, so the decomposition is clean and the whole knob effect lands
+   on `prefix`. That also re-confirms K's problem from a new direction: K scales the one term that
+   no other knob touches, and it is the smaller one.
+2. **Resolution is the strongest single lever on the prefix**: 282 -> 112 -> 76 ms at 512 -> 256 ->
+   128 with both cameras. Vision tokens scale with resolution, as predicted, and 256 px already
+   buys a 2.5x cut.
+3. **Dropping one camera cuts the prefix by ~43%** (282 -> 157/164), close to the halving that a
+   token count predicts. It composes with resolution: 128 px with one camera runs at 54-62 ms of
+   prefix, 83-90 ms total, which is **d=2** -- the largest delay that has ever scored above zero
+   on this task.
+4. **Every off-nominal cell diverges 8.6-11.0x the sampling noise floor.** The `dev` column is a
+   one-directional tripwire (see the script's docstring): a large value means the knob changed what
+   the policy does and says nothing about which way. All nine cells trip it, which is what a
+   fine-tuned checkpoint fed an input format it never saw should do. So the latency win cannot be
+   banked without rollouts, and the rollout that matters is the **control at d=0**: if 128 px fails
+   there too, the resolution is simply out of distribution and its latency is worthless.
+
+### Two routes, and they are alternatives
+
+The screen splits the remaining knob space cleanly in two. Everything in the ranked backlog is one
+or the other, and the controller design depends on which one survives.
+
+- **Route A -- cut L so d falls under the cliff.** Resolution and camera subset. Measured, free,
+  available now, and it reaches d=2. Its risk is accuracy: the knob is out of distribution by
+  construction, and the tripwire fired on every cell.
+- **Route B -- tolerate d instead of cutting it.** Real-time chunking (`--rtc guided`, now
+  implemented in `sim/libero_rollout.py:RtcPolicy`) treats each chunk as an inpainting problem:
+  the d actions already committed while inference runs are held fixed and the rest is guided
+  toward continuity with them. It needs no retrained checkpoint, costs ~6 ms at K=1, and is
+  measured at d=7 where plain chunking scores 0/10, so **any** success is a win.
+
+Route B is the more valuable of the two if it works, for a reason that has nothing to do with its
+success rate. RTC's guidance acts *during* flow integration, so it can only use the steps K gives
+it. If success under RTC rises with K while plain chunking's falls, then **K stops being
+degenerate the moment delay is real** -- more compute buys delay tolerance rather than sampling
+variance -- and the knob the whole project was built around comes back with a measured mechanism
+instead of being replaced. That is the single most valuable outcome available from this sweep, and
+it is falsifiable in the same ten episodes.
+
+### Prefix-cache reuse is dead, and the staleness sweep already killed it
+
+Reuse was Tier 2 in the backlog. It does not need implementing, because `embed_prefix` takes
+`state` as well as the images: the prefix holds the *entire* conditioning, and the suffix is only
+the noised actions and the timestep. Reusing a prefix for r chunks therefore means generating r
+chunks from one observation, which is open-loop execution dressed as a compute knob. In the units
+the staleness sweep already measured, one reuse at T_a=10 adds **10 steps of staleness**, landing
+at d >= 12 where every cell scored 0/10. It cannot be a win here.
+
+What survives from the idea is narrower and is Tier 3: reuse the *image* KV while re-embedding
+state, so vision is stale but proprioception is fresh. That is real surgery on `embed_prefix`, and
+it is only worth doing if Route A shows the vision half is what the prefix is spending on -- which
+the table above says it is.
+
+## Finding: the async baseline was mis-specified, and the constraint is staleness (2026-11-30)
+
+**This section supersedes the two below it.** Both of those rest on the staleness curve in
+`results/staleness.csv`, and that curve measured an async model that no hardware implements.
+
+### The time base has to be aligned
+
+A chunk computed from `obs(s)` becomes available `d` steps later, at `s+d`. So the action to
+execute at step `s+d` is chunk index **d**. Executing index 0 replays an action intended for `d`
+steps ago.
+
+`QueuedPolicy` does the latter: it hands the policy a `d`-step-old observation and lets the
+policy's own queue run from index 0, which shifts the chunk's whole time base by `d`. That is what
+`results/staleness.csv` measured. `RtcPolicy` executes indices `d .. d+T_a-1`, which is what a real
+asynchronous engine does. Same policy, same delays, same seeds, same init states:
+
+| d | 0 | 2 | 5 | 7 | 10 | 14 | 20 |
+|---|---|---|---|---|---|---|---|
+| naive time base (`QueuedPolicy`) | 7/10 | 4/10 | 0/10 | 0/10 | 0/10 | 0/10 | 0/10 |
+| **aligned time base (`RtcPolicy`)** | 7/10 | **7/10** | **6/10** | **7/10** | **6/10** | 0/10 | 0/10 |
+| E_act / success, aligned (J) | 291 | 295 | 415 | 317 | 451 | inf | inf |
+
+The aligned curve is **flat at 6-7/10 to d=10**, which is 500 ms at 20 Hz, and then collapses.
+The usable delay budget is **5x** what the naive model reported. Measured latency at K=1 is 311 ms,
+i.e. d=7, so the real operating point sits comfortably inside the flat region rather than past a
+cliff -- the opposite of what was reported on 2026-11-29.
+
+These cells use `--rtc-schedule ZEROS`, and at K=1 that is **mathematically identical to plain
+sampling on the executed window**, which is why the result is attributable to indexing and not to
+RTC. ZEROS sets `weights[:min(d, horizon)] = 1` and zero elsewhere, so the executed window gets
+weight zero; the correction is `grad(x1_t, x_t, grad_outputs=err)` and since
+`x_t.requires_grad_(True)` is set only *after* `v_t` is computed, `dx1_t/dx_t` is the identity and
+the correction equals `err` elementwise -- zero wherever the weights are. At K=1 there is a single
+Euler step, so the network never sees a modified `x_t` either. **Not yet verified numerically**: a
+direct action-level equality check between `ZEROS` at K=1 and plain sampling at offset `d` is still
+owed, and until it is run this argument is read off the source rather than measured.
+
+### It is staleness, not the deadline
+
+In the aligned curve `d` and `d - T_a` cross zero together at T_a=10, so the collapse at d=14 is
+consistent with either the chunk deadline (`d <= T_a`, the arm stalls otherwise) or staleness
+itself. `sim/run_knob_sweep4.sh` separates them, and the test that runs the comparison backwards is
+decisive:
+
+| cell | stalls | success | predicted by deadline | predicted by staleness |
+|---|---|---|---|---|
+| d=5, T_a=4 | 1/chunk, 70 total | **7/10** | fail | pass |
+| d=2, T_a=4 | 0 | 5/10 | pass | pass |
+| d=14, T_a=20 | **none** | **0/10** | pass | fail |
+| d=20, T_a=20 | **none** | **0/10** | pass | fail |
+
+**Staleness wins on both tests.** `d=5, T_a=4` stalls every single chunk and is the best cell in the
+sweep; `d=14, T_a=20` never stalls, runs a normal 280-step episode, and scores zero. So:
+
+- **Stalling is nearly free.** Holding the last pose for a few steps per chunk costs some actuator
+  energy and little success. The `max(0, d - T_a)` stall term is not where the damage is.
+- **The chunk deadline `L <= T_a * dt` does not bind in sim.** This is a real divergence from the
+  hardware grid, where `L > T_a * 33.3 ms` predicted stalls on 96/96 Orin Nano cells with zero
+  disagreements. Those are not contradictory -- the grid predicted *stalls*, which do occur; what
+  sim adds is that stalls then cost almost nothing. H1's mechanism survives; its consequence does
+  not.
+- **The binding constraint is `d <= ~10`, i.e. `L <= ~500 ms`**, and it is a property of how far
+  ahead the policy can usefully predict, not of the control-loop schedule.
+
+### What this does to the knob search
+
+The target changes from "cut L" to "tolerate d", and the two are not the same knob family. Cutting
+L is closed anyway: resolution, camera subset and VLM depth each score 0/10 at d=0 (see below), so
+there is no latency to buy on this checkpoint. Tolerating d is wide open and almost untested.
+
+It also meant our one test of RTC's *guidance* had been run in the only regime where it could not
+help. Every LINEAR/EXP cell sat at d=7, where aligned chunking already scores 7/10 -- nothing left
+to fix, so guidance could only do harm, and did (ZEROS 7/10, LINEAR/10 2/10, LINEAR/30 0/10).
+`sim/run_knob_sweep5.sh` therefore retested it at d >= 14, where ZEROS scores 0/10 and there is
+something to rescue.
+
+### RTC's guidance does not rescue it either (`results/delay_tolerance.csv`)
+
+All at T_a=20, so `d <= T_a` and no stalls confound anything:
+
+| schedule | weight | K | d | success |
+|---|---|---|---|---|
+| LINEAR | 10 | 5 | 14 | 0/10 |
+| LINEAR | 10 | 1 | 14 | 0/10 |
+| EXP | 10 | 5 | 14 | 0/10 |
+| LINEAR | 3 | 5 | 14 | 0/10 |
+| LINEAR | 10 | 5 | 20 | 0/10 |
+
+Five cells, every one zero, against the ZEROS control's 0/10 at the same d. Neither schedule,
+neither weight, neither K. So the complete RTC result on this task is: **the chunk re-indexing is
+worth everything and the guidance is worth nothing or less.** That is a negative result about
+guidance specifically, not about RTC's premise -- the inpainting view of asynchronous chunking is
+exactly what motivated the re-indexing that *did* work.
+
+It also closes the only free knob in the delay-tolerance family. Everything remaining is new code
+or a retrain.
+
+Candidate delay-tolerance knobs, in order of what they cost us:
+
+| knob | cost | note |
+|---|---|---|
+| RTC guidance at d >= 14 | free, **tested: no effect** | 5 cells x 10, all 0/10 across LINEAR/EXP, weight 3/10, K=1/5, d=14/20 |
+| Action blending at the switch point | small | smooth the old chunk into the new one instead of hard-pinning |
+| Training-time RTC (arXiv 2512.05964) | retrain | authors report it beating inference-time RTC specifically at **higher** delay |
+| Delay-conditioned policy (`d` as an input) | retrain | the principled version; the policy learns to predict `d` steps ahead |
+| `n_obs_steps > 1` | retrain | history lets the policy extrapolate its own lag; SmolVLA ships with 1 |
+
+## Finding: RTC at a fixed d (2026-11-29, SUPERSEDED)
+
+**Superseded by the section above.** Every cell here ran at a `d` imposed on the naive
+time base, and the 0/10 plain-chunking cells it compares against are an artifact of
+that. The RTC-vs-plain contrast is real but misattributed: the win is chunk
+re-indexing, not guidance. Kept for the paired tests and for the resolution and
+depth results, which are unaffected. Note also that only **9** of its 11 cells ran --
+the script was edited while bash was still reading it, which silently dropped the two
+appended attribution cells; they were re-run in sweep 3.
+
+Sweep 1 (`sim/run_knob_sweep.sh`, 11 cells x 10 episodes, seeded from 1000 so every cell is paired
+with `results/staleness.csv` on both init state and sampling noise). Read with
+`analysis/knob_compare.py`.
+
+| cell | d | success | 95% Wilson | L_med (ms) | median steps | E_act / success (J) |
+|---|---|---|---|---|---|---|
+| plain, K=1 | 0 | **7/10** | [40%, 89%] | 305.8 | 78 | **291.3** |
+| plain, K=1 | 2 | 4/10 | [17%, 69%] | 306.1 | 280 | 736.6 |
+| plain, K=1 | 7 | 0/10 | [0%, 28%] | 308.6 | 280 | inf |
+| plain, K=5 | 7 | 0/10 | [0%, 28%] | 430.0 | 280 | inf |
+| **RTC, K=1** | 7 | **2/10** | [6%, 51%] | 314.6 | 280 | 2085.8 |
+| **RTC, K=5** | 7 | **6/10** | [31%, 83%] | 995.1 | 223 | 507.3 |
+| 256 px, both, K=1 | 0 | 0/10 | [0%, 28%] | 137.6 | 280 | inf |
+| 128 px, agentview | 0 | 0/10 | [0%, 28%] | 89.0 | 280 | inf |
+| 128 px, wrist | 0 | 0/10 | [0%, 28%] | 89.9 | 280 | inf |
+
+Paired exact McNemar on the shared init states:
+
+| comparison | discordant | p |
+|---|---|---|
+| RTC vs plain, **K=5**, d=7 | 6-0 for RTC | **0.0312** |
+| RTC vs plain, K=1, d=7 | 2-0 for RTC | 0.5000 |
+| K=1 -> K=5 **under RTC**, d=7 | 4-0 for K=5 | 0.1250 |
+| K=1 -> K=5 under plain, d=7 | 0-0 | 1.0000 |
+
+### What is established
+
+**RTC converts a dead operating point into a working one, and that result is significant at n=10.**
+At d=7 plain chunking is 0/10 at both K=1 and K=5. RTC at K=5 is 6/10, against a no-delay
+baseline of 7/10 -- it very nearly recovers the synchronous success rate at the delay the hardware
+actually imposes. Six discordant pairs, all in RTC's favour, none against, p=0.0312. This is the
+first knob in the project that has moved success at a resolved significance level, and it is the
+only one that attacks the binding constraint rather than working around it.
+
+**Resolution is a cliff, not a gradient.** This is the sharper version of the earlier result. Even
+the *mild* step, 512 -> 256 px with both cameras kept, scores 0/10 at **d=0**, with the delay
+removed entirely. So the loss is not staleness and not a gradual degradation that could be traded
+against latency -- the checkpoint simply does not work at any resolution other than the one it was
+fine-tuned at. The screen's tripwire (8.6-11.0x the sampling-noise floor on every off-nominal cell)
+called this correctly and saved the rollouts that would otherwise have gone into the camera-subset
+cells at 128 px. Resolution is closed.
+
+### What is suggested but NOT established
+
+**K may stop being degenerate under delay.** Under RTC, K=1 -> K=5 goes 2/10 -> 6/10, four
+discordant pairs all favouring K=5; under plain chunking at the same d it is 0/10 -> 0/10. The
+interaction is the right shape for the mechanism -- RTC's guidance is applied *during* flow
+integration, so it can only use the steps K provides, and with K=1 there is a single Euler step for
+the correction to act on. But p=0.1250 is not a result. The earlier power calculation applies:
+separating 20% from 60% needs roughly n=24 paired, so this needs the cluster, not this Mac.
+
+If it survives n=24 it is the most valuable single finding available to the project, because it
+restores the knob the whole method was built around *with a measured mechanism*: K buys delay
+tolerance, not sampling fidelity, and only when there is delay to tolerate. That also explains the
+earlier negative result rather than contradicting it -- every published K ablation, and our own G7,
+runs synchronously at d=0, where there is nothing for the extra steps to correct.
+
+### The caveat that limits all of it: d was imposed, not measured
+
+Every cell ran at an explicitly imposed `--async-delay` so that the comparison against the measured
+0/10 baseline was paired on d. That is the right experiment for isolating RTC's effect and the
+wrong one for siting an operating point, because **RTC at K=5 measures L = 995 ms, which is d=19,
+not d=7.** The K=5 cell is therefore being run at less than half the delay it actually causes. Two
+honest readings, and they differ:
+
+- **At equal d**, RTC works and K helps it. Established for RTC (p=0.0312), suggested for K.
+- **At each configuration's own latency**, only the K=1 RTC cell is self-consistent (L=314.6 ms is
+  d=7, which is what it was run at), and it scores **2/10, p=0.5000 -- not established.**
+
+The self-consistent K=5 cell is d=19, which is in the region where plain chunking scored 0/10 at
+n=10 across four separate delays. RTC's authors report their method holding "up to +200ms" and
+working at delays above 30% of chunk duration; d=19 is 950 ms against a 2.5 s chunk, i.e. 38%,
+past the range they report. It is running now as the first cell of sweep 2, and it can retract the
+headline.
+
+### What this does to the metric, which is the point of the project
+
+`E_act / success` is the column that makes the trade visible, and it does not flatter RTC:
+
+- 291.3 J at d=0 -- the cheapest success available, and unreachable on real hardware.
+- 2085.8 J for RTC at K=1, d=7 -- **7.2x worse than the baseline.** It succeeds rarely and pays a
+  full 280-step episode for each failure.
+- 507.3 J for RTC at K=5, d=7 -- 1.74x the baseline, and the only finite number at d=7.
+
+So at the real operating point the choice is between **no successes at all** and **507 J per
+success**, and getting the 507 J requires K=5, which costs 995 ms of latency. That is a genuine
+two-sided trade between compute, delay and energy per success -- the first one this project has
+measured. It is exactly what was missing when K=1 won on compute, success and energy
+simultaneously, and it is what a controller would have something to do with.
+
+It also lands precisely where the metareasoning paper says adaptive compute pays: there is now
+exploitable variation, and it exists *because* the objective counts failed attempts.
+
+## Knob candidates from the literature (2026-11-29)
+
+Everything below is **self-reported by its authors**, on their hardware and their baselines, and
+none of it is reproduced here. Speedups across these papers are not comparable to each other: they
+use different models, baselines and GPUs. They are listed because they say which knobs exist and
+which have already been taken, not as evidence about our setup.
+
+### Two papers already do the algorithmic half of LoopWatt, and both leave the energy axis open
+
+**VADF** (Yu et al., arXiv 2604.15938, 17 Apr 2026, preprint) is the closest prior art to the
+original LoopWatt controller. It adapts **denoising steps and action horizon jointly, per task
+stage**: `N_a` in [8,16] and `N_d` in [20,40], chosen per stage by a zero-shot Qwen2-VL-7B stage
+classifier that is re-run periodically with the previous stage cached. Training-free, no
+architecture change. Reported: Push-T DDIM 79.8 ms/step at 25 steps -> 64.8 ms at 18.5 effective
+steps, 12.5 -> 15.4 Hz, success 82.7% -> 83.3%; real-world average 44.3% -> 75.6% on a diffusion
+policy.
+
+That is our "phase-aware joint selection of K and T_a", published, with a better phase detector
+than our predicate labeller. What it does **not** do, and this is the whole of our remaining
+contribution:
+
+| axis | VADF | LoopWatt |
+|---|---|---|
+| metric | latency, Hz, speedup | **watts and joules**, energy per *successful* task |
+| hardware | RTX A6000 / RTX 5880 Ada workstation | **Jetson AGX Orin / Orin Nano**, measured rails |
+| power state | not a knob | **DVFS, EMC, nvpmodel are knobs** |
+| execution model | synchronous per step | **asynchronous, d = ceil(L/dt), deadline binds** |
+| actuator energy | not measured | measured in sim (H4) |
+
+VADF's abstract names "frequent inference timeout failures" as motivation but the method never
+models a timeout, a deadline, or staleness. So the gap is not a technicality: the thing that makes
+our knobs couple -- latency turning into staleness turning into failure -- is exactly what the
+closest prior work leaves out.
+
+**Learning Robot Metareasoning** (Magnino et al., arXiv 2610.23662, 16 Oct 2026, preprint) is the
+more useful of the two, because it is partly a **negative** result and it names the condition under
+which adaptive compute pays. Its budget is the commitment length `h` -- our T_a -- chosen per
+decision epoch by PPO, with MPPI/CEM planning cost scaling in `h`. On 3D Push-T:
+
+> "the learned policy converges to a constant budget matching the best fixed baseline"
+> "the policy collapses to h=8 everywhere, matching the best fixed baseline"
+
+Their explanation, quoted, is a checklist of why an adaptive controller finds nothing to do:
+
+> "planning and execution share exact dynamics, the system is fully observed and disturbance-free,
+> and the objective does not reward computational savings or earlier arrival, leaving little
+> incentive for frequent feedback"
+
+and the condition, stated twice:
+
+> "online adaptation is highly beneficial when exploitable budget variation exists"
+> "adaptation is unnecessary when the nominal task provides little exploitable variation"
+
+This is the published form of what we measured twice: a 1.0%/2.6% decoupling gap on the power grid,
+and K=1 winning on compute, success and energy simultaneously. **We were in the no-variation
+regime, and now there is a citable name for it.** Two consequences for the controller:
+
+1. **Our objective is the one thing we have that they did not.** They say adaptation failed partly
+   because "the objective does not reward computational savings". `E_succ` does, by construction.
+   That is a testable prediction, not a defence: swapping success-only for energy-per-success
+   should move the argmin, and if it does not, the controller has no justification.
+2. **Variation has to be designed in, and staleness is where it comes from.** Their adaptive wins
+   are where staleness bites unevenly -- for cable flight, "the stiff, underactuated dynamics
+   punish staleness via open-loop system divergence". Our own staleness cliff (7/10 -> 0/10 between
+   d=0 and d=5) is the same mechanism. So the task and the knob must be chosen so that **staleness
+   sensitivity differs across phases**, which is a sharper version of G8 than "does the argmin
+   clock move".
+
+Both papers are preprints with no stated venue, so treat the numbers accordingly.
+
+### The knob we should have been screening: token count, not resolution
+
+Our resolution knob failed in the way the screen's tripwire predicted -- 128 px scored 0/10 at
+**d=0**, with the delay removed, so the loss is accuracy and not staleness. The literature says why
+and what to do instead: the target is the **number of vision tokens**, and resolution is a crude
+and out-of-distribution way to reach it. Native resolution keeps the vision encoder in
+distribution; pruning or caching tokens cuts the prefix without changing what the encoder sees.
+
+All of these are **training-free** and several report on LIBERO, which is our benchmark:
+
+| method | arXiv | knob | reported |
+|---|---|---|---|
+| **VLA-Cache** | 2502.02175 (NeurIPS 2025) | per-layer **reuse ratio** for static visual tokens' KV, set by attention entropy; task-relevant tokens recomputed | ~1.7x, +15% control frequency, "negligible" success loss, on LIBERO + SIMPLER + real robot |
+| **FlashVLA** | 2505.21200 | token pruning + action reuse; retains 62.5% of tokens | -55.7% FLOPs, -36.0% latency, -0.7% success, 4 LIBERO tasks |
+| **SpecPrune-VLA** | 2509.05614 | action-aware self-speculative pruning | 1.57x vs OpenVLA-OFT, 1.31x vs pi0, LIBERO |
+| **ActPrune** | 2611.08827 | action-grounded token pruning | up to 1.61x, -59.5% FLOPs, LIBERO + VLABench |
+| **EfficientVLA** | 2506.10100 | language-layer pruning + token pruning + action-head caching | reports that token pruning **alone** gives only 1.21x because memory bottlenecks are unaddressed; separately that retaining 22% of tokens is "near-lossless" |
+
+Three things to take from this table rather than its speedups:
+
+- **VLA-Cache is the correct version of the prefix-reuse knob we killed.** Whole-prefix reuse fails
+  because `embed_prefix` carries the state as well as the images, so reusing it is open-loop
+  execution. VLA-Cache reuses *per token* and recomputes the task-relevant ones, which is the
+  "stale vision, fresh proprioception" variant already noted as Tier 3 -- except it is published,
+  training-free, and evaluated on LIBERO. The **reuse ratio is a continuous knob** on the dominant
+  cost, which is exactly what the screen says we need and what K is not.
+- **EfficientVLA's caveat is the one that should worry us.** Token pruning alone bought them only
+  1.21x because the bottleneck was memory, not arithmetic. Our own screen is consistent with that
+  reading: the prefix is memory-bandwidth-bound, the action expert is compute-bound, and the two
+  have different optimal clocks -- which is the mechanism G8 was written to test. A token knob and
+  a clock knob pulling on different resources is the coupling H1 needs.
+- **A -0.7% success cost at -36% latency is the trade our resolution knob failed to make.** If a
+  pruning method holds up at d=2, it converts directly into the delay budget that decides success.
+
+### Compute-buys-accuracy knobs, for the direction K refused to go
+
+- **RTC** (Black et al., arXiv 2506.07339, NeurIPS 2025) -- implemented here as `RtcPolicy`. The
+  authors report synchronous inference degrading sharply with delay while RTC "stays unchanged up
+  to +200ms", with chunks of 50 actions ~= 1 s, and real results on pi0.5 at delays above 300 ms,
+  "over 30% of the model's chunk duration". Our d=7 is 350 ms against a 2.5 s chunk, i.e. 14% of
+  chunk duration, which is inside the range they report working.
+- **Training-time RTC** (arXiv 2512.05964) conditions on action prefixes during training instead,
+  removing the inference-time guidance overhead, and the authors report it beating inference-time
+  RTC at **higher** delays. Relevant later: it is the upgrade path if guidance cost becomes the
+  binding term, but it needs a retrain, so it is not a knob we can turn this term.
+- **BID** (Liu et al., arXiv 2408.17355, ICLR 2025) -- sample N chunks and select by backward
+  coherence and forward contrast. Reported over 2x success in a stochastic setting, and the authors
+  note it "benefits significantly from large batch sizes". The direct inverse of T_a and the one
+  knob where more compute genuinely buys accuracy. **Caveat specific to us:** N is a batch, and
+  batching changes per-inference energy completely, so BID cannot be power-measured single-stream
+  the way the rest of the grid is. It is a success-rate knob we can measure and an energy knob we
+  cannot, at least not without reworking stage 1.
+- **DASIP** (arXiv 2511.20906) -- a difficulty classifier choosing step budget, solver variant and
+  ODE-vs-SDE per control cycle; 2.6-4.4x less computation at comparable success, in simulation.
+  Worth reading for the classifier design, which is the part of the controller we have not built.
+- **DeeR-VLA** (Yue et al., arXiv 2411.02359, NeurIPS 2024) -- multi-exit MLLM with early
+  termination, and thresholds **solved from an explicit compute and memory budget** via Bayesian
+  optimisation; reported 5.2-6.5x LLM compute and 2-6x LLM GPU memory reduction on CALVIN. This is
+  the strongest knob on the dominant cost of all of them, because exit depth scales the prefix
+  itself, and it is the closest published thing to a budget-constrained controller. It needs
+  multi-exit training, so it is not available this term -- but it belongs in related work, and a
+  later paper (DySL-VLA) criticising early exit for "discarding crucial information" is the
+  counter-argument to cite with it.
+
+### Revised ranking (updated 2026-11-30, after sweeps 1-5)
+
+Every free knob has now been tested and the free list is empty. What is left all costs code or a
+retrain, and the ordering is by what each one would buy if it worked.
+
+1. **Delay conditioning, or training-time RTC** (arXiv 2512.05964). Retrain-gated, and the only
+   candidates aimed at the constraint we actually measured. The d>10 wall is the policy failing to
+   predict far enough ahead; conditioning on `d` is the direct fix and training-time RTC is the
+   published version of it, reported by its authors to beat inference-time RTC *specifically at
+   higher delay*. Nothing free remains in this family -- RTC's inference-time guidance was tested
+   at d=14 and d=20 across both schedules, two weights and two K, and returned 0/10 everywhere.
+2. **Action blending at the chunk switch.** Small code, no retrain. Hard-pinning the committed
+   prefix is what the re-indexing already does; blending the old chunk into the new one over a few
+   steps is the cheap variant and the only untested free-ish idea left.
+3. **Encoder-side token reduction**, *not* decoder-side. The depth result relocated the cost: the
+   prefix is the SigLIP vision encoder, and truncating 16 VLM layers to 4 moves it only 12%. So
+   VLA-Cache, FlashVLA and EfficientVLA-style pruning, which all act after the encoder, can reach
+   only that 12% -- exactly what EfficientVLA reports ("token pruning alone yields only 1.21x").
+   This demotes the knob that looked best in the literature. What would work is caching the
+   *encoder output* across timesteps, which is a staleness trade, not a free lunch, and lands back
+   on item 1.
+4. **BID** (arXiv 2408.17355), if a success-rate-only result is acceptable for one knob. Its N is a
+   batch, and batching changes per-inference energy, so it cannot be power-measured single-stream.
+5. **Early exit** (DeeR-VLA), as related work. A knob only with a multi-exit retrain, and the
+   depth result predicts the ceiling is low anyway unless the exits are in the vision tower.
+
+**What is NOT on this list, and should be:** the question of whether there is any knob left that
+couples to a power state. T_a is settled -- the deadline does not bind, so T_a is nearly free and
+has no accuracy cost inside the feasible region, which means it cannot be the coupling knob either.
+Latency is closed. Staleness tolerance is retrain-gated. So the honest position is that **no
+algorithmic knob on this checkpoint trades accuracy for compute in a way a controller could
+exploit**, and the next experiment should test whether that is a property of SmolVLA or of the task
+-- which argues for the custom insertion task, or for returning to a diffusion policy where VADF
+(arXiv 2604.15938) reports N_d in [20,40] mattering.
 
 ## Task
 
