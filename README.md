@@ -16,7 +16,8 @@ energy, over all attempts) for peg insertion on an SO-100 arm driven by a Jetson
 | Project in one page | [`docs/overview.md`](docs/overview.md) |
 | **LIBERO: knob results, literature survey, open questions** | [`docs/libero_plan.md`](docs/libero_plan.md) |
 | LIBERO setup and knob commands that work on macOS | [`sim/README.md`](sim/README.md) |
-| Latest checkpoint review (Nov 18) | [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
+| **Latest checkpoint review (Nov 30)** | [`docs/checkpoint_2026-11-30.md`](docs/checkpoint_2026-11-30.md) |
+| Previous checkpoint review (Nov 18) | [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
 | How P1 was measured, and what each gate returned | [`docs/P1_guide.md`](docs/P1_guide.md) |
 | P1 results: on-arm trials and the async engine | [`docs/P1_results.md`](docs/P1_results.md) |
 | The four training-config bugs, and the retrain commands | [`docs/retrain_brief_v2.md`](docs/retrain_brief_v2.md) |
@@ -55,6 +56,16 @@ Next: knobs for tolerating delay past 500 ms, since that is now the binding cons
 overhead (R3) and the INA260 rig are still **not** done, so real actuator energy is unmeasured and
 every hardware power number is uncalibrated `tegrastats`; actuator energy in sim is a correlated
 proxy (H4), not joules on the arm.
+
+**Progress log.**
+
+| date | what changed |
+|---|---|
+| Oct 26 | P1: hardware profile, six pre-committed gates. G1b and G2 passed, G5 (policy ≥ 12/20) failed at 3/10, G3 and G6 never run. |
+| Nov 13 | P2: joint vs decoupled tuning measured. Gap 1.0% (AGX) / 2.6% (Nano) against a 0.024 W replicate floor — the power knobs do not pay. |
+| Nov 18 | Checkpoint audit. Three P2 numbers retracted, all in the same direction (training-split figures quoted as held-out). |
+| Nov 25 | Pivot to LIBERO. SmolVLA added as a second policy. G7 run: K is degenerate (9/7/6/6/7 at K=1..10), mechanism measured (3.67× sample sd). H4 confirmed in sim. |
+| **Nov 29–30** | **Five knob sweeps, 500 episodes.** Every latency knob closed (resolution, cameras, VLM depth all 0/10 at d=0). Async time base found mis-specified; aligned delay budget is 500 ms, 5× what was reported. Constraint identified as staleness, not the chunk deadline. |
 
 See [`CLAUDE.md`](CLAUDE.md) for the current state and the working rules,
 [`docs/libero_plan.md`](docs/libero_plan.md) for the knob results, the literature survey and the

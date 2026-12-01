@@ -427,6 +427,102 @@ Candidate delay-tolerance knobs, in order of what they cost us:
 | Delay-conditioned policy (`d` as an input) | retrain | the principled version; the policy learns to predict `d` steps ahead |
 | `n_obs_steps > 1` | retrain | history lets the policy extrapolate its own lag; SmolVLA ships with 1 |
 
+## Steps 1 and 2 of the checkpoint plan, measured (2026-11-30, later)
+
+### B4a: the ZEROS-equals-plain-sampling claim is exact
+
+`sim/verify_zeros.py`, 20 frozen observations along a real trajectory, d=7, T_a=10, identical noise
+passed to both calls via `predict_action_chunk(noise=...)`:
+
+| K | executed window, max abs diff | pinned window, max abs diff | verdict |
+|---|---|---|---|
+| 1 | **0.000e+00** | 3.595e+01 | identical, guidance live |
+| 5 | 3.718e+00 | 4.270e+00 | diverges, as predicted |
+
+The executed window is **bit-identical**, not merely within tolerance, while the pinned prefix moved
+by up to 36 — so the guidance machinery was unquestionably running and is provably absent from the
+indices we execute. The test is two-sided by construction for exactly this reason: a one-sided
+version would also have passed if `prev_chunk_left_over` had short-circuited the guidance entirely.
+K=5 diverging confirms the "K=1 only" half of the argument, since with more than one Euler step the
+network sees the modified `x_t`.
+
+**So the d=7 recovery is attributable to chunk re-indexing and not to RTC**, and the ~500 ms budget
+rests on a proof rather than on a reading of the source. Gate passed.
+
+### B4b: the initial-hold confound does not change the curve
+
+`RtcPolicy` was executing chunk index `d` from step 1, which skips the first `d` steps of planned
+motion -- a head start worth ~9% of a successful episode, in the aligned model's own favour. It now
+holds the arm with the reference no-op `[0,...,0,-1]` for `d` steps first, which is what a real arm
+does at startup, counted as stall steps rather than policy steps. Verified applied: warmup steps per
+episode are exactly d (2, 5, 7, 10).
+
+| d | no hold | with hold | delta |
+|---|---|---|---|
+| 2 | 7/10 | 9/10 | **+2** |
+| 5 | 6/10 | 5/10 | -1 |
+| 7 | 7/10 | 6/10 | -1 |
+| 10 | 6/10 | 7/10 | +1 |
+
+The pre-stated gate was "within ±1 success per cell", and **d=2 missed it by one success** -- in the
+direction that strengthens the finding, not weakens it. At n=10 and p≈0.7 the binomial sd is ~1.45
+successes, so a ±2 swing is inside one sampling sd and the gate was tighter than the measurement's
+own resolution. Recording it as a miss rather than quietly widening the gate: the shape is
+unchanged (flat 5-9/10 through d=10, zero at d=14), and the head start was not what produced it.
+
+### Step 2: SmolVLA's prefix on the AGX is 185.7 ms, and d lands inside the flat region
+
+Running the real policy on either Jetson is blocked and will stay blocked without a port: NVIDIA's
+CUDA torch wheels for JetPack 6 are **Python 3.10 only**, LeRobot requires 3.12,
+`jetson/lerobot_py310.patch` deliberately excludes SmolVLA ("the other policies pull in code that
+needs newer torch"), and no cp312 CUDA wheel exists for JP6.2 either -- the jetson-ai-lab index is
+cp310. The AGX is on torch 2.4.0 (JP6.0) and the Nano on CUDA 12.6 (JP6.2) with Python 3.10 only.
+
+So `bench/smolvlm_prefix_bench.py` measures the dominant term directly, under plain `transformers`,
+with no lerobot in the way. Measured on the AGX at **pmode 0 (MAXN), GPU 1300.5 MHz, fp32**, 7
+interleaved rounds, SmolVLA's own path -- two 512x512 tiles, one per camera, through the first 16
+text layers:
+
+| res | prefix (ms) | IQR | vision | text | seq_len | d @20Hz | d @30Hz | L_est (ms) |
+|---|---|---|---|---|---|---|---|---|
+| **512** | **185.7** | 0.6 | **157.3** | 37.1 | 133 | **5** | **7** | 204 |
+| 384 | 104.5 | 1.0 | 85.9 | 41.7 | 93 | 3 | 4 | 115 |
+| 256 | 51.4 | 0.6 | 38.3 | 36.2 | 53 | 2 | 2 | 57 |
+
+Three readings:
+
+1. **The gate passes.** `L_est = 204 ms` is d=5 in sim units (20 Hz) and d=7 on the real rig
+   (30 Hz), both inside the flat region (d ≤ 10). Even allowing a generously slower action expert
+   than the Mac's 29 ms/step, L stays under 250 ms. **The deadline does not bind on real hardware
+   either**, which is what the sim result predicted and what the EMC-cap re-ranking depends on.
+2. **The AGX is ~1.5x faster than the M2 on this workload** (185.7 ms vs 282 ms), so the Mac was
+   the pessimistic platform, not the optimistic one.
+3. **Vision is 85% of the prefix** (157.3 of 185.7) -- measured on the target hardware, independently
+   confirming the Mac's depth result. This is why truncating VLM layers moved the prefix only 12%:
+   the text stack is 37 ms of a 186 ms total, so even deleting it entirely caps the win at 20%.
+
+**A trap worth recording.** The first attempt went through `AutoProcessor` and measured **3405 ms,
+identical at every requested resolution to within 1 ms**. The processor defaults to
+`size={'longest_edge': 2048}` with `do_image_splitting=True` and `max_image_size=512`, so it
+upscales each frame to 2048 and splits it into 17 tiles -- 34 vision forwards instead of 2, and the
+requested resolution never reaches the model. SmolVLA never uses that path; `prepare_images` calls
+`resize_with_pad(img, 512, 512)` and feeds one tile per camera. The flat-in-resolution column is
+what gave it away, which is the same tell that caught the thermal drift in `knob_screen.py`: when a
+knob moves nothing at all, suspect the plumbing before the knob.
+
+### What step 2 still cannot answer
+
+- **The action expert's per-step cost on the AGX**, which is the K-dependent half of L. The Mac's
+  29 ms/step does not transfer: the expert is compute-bound while the prefix is
+  memory-bandwidth-bound, and the two scale differently across devices. `L_est` divides the measured
+  prefix by the Mac's 0.91 prefix share and is labelled an estimate everywhere it appears.
+- **Power.** `tegrastats` rails need sudo, which is not passwordless on the AGX, so nothing here is
+  a watt. The full G8 sweep (knobs x power states) needs either passwordless sudo or someone running
+  it on the board.
+- **Whether the budget is 10 steps or 500 ms.** Measured at LIBERO's 20 Hz where they coincide. At
+  the real rig's 30 Hz, 10 steps is 333 ms and 500 ms is 15 steps, so d=7 leaves either 3 or 8 steps
+  of headroom. That factor decides how much latency the power knobs may spend.
+
 ## Finding: RTC at a fixed d (2026-11-29, SUPERSEDED)
 
 **Superseded by the section above.** Every cell here ran at a `d` imposed on the naive

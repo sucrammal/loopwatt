@@ -1,0 +1,4 @@
+board,model,dtype,res,n_images,vlm_layers,seq_len,rounds,prefix_med_ms,prefix_iqr_ms,prefix_min_ms,vision_ms,text_ms,d_at_20hz,d_at_30hz,l_est_ms,pmode,gpu_hz,temp_c,torch,transformers,ts
+agx_orin,HuggingFaceTB/SmolVLM2-500M-Video-Instruct,float32,512,2,16,149,7,185.7,0.6,185.4,157.3,37.1,5,7,204.1,0000,1300500000,54.6,2.4.0a0+07cecf4168.nv24.05,4.55.4,20261130_202450
+agx_orin,HuggingFaceTB/SmolVLM2-500M-Video-Instruct,float32,384,2,16,93,7,104.5,1.0,103.9,85.9,41.7,3,4,114.9,0000,1300500000,54.6,2.4.0a0+07cecf4168.nv24.05,4.55.4,20261130_202450
+agx_orin,HuggingFaceTB/SmolVLM2-500M-Video-Instruct,float32,256,2,16,53,7,51.4,0.6,51.2,38.3,36.2,2,2,56.5,0000,1300500000,54.6,2.4.0a0+07cecf4168.nv24.05,4.55.4,20261130_202450
