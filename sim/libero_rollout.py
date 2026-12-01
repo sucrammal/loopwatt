@@ -198,6 +198,12 @@ class QueuedPolicy:
     def reset(self):
         self.policy.reset()
 
+    def warmup_hold(self):
+        """Control steps the arm must hold before its first chunk is available. Zero here: the
+        policy's queue is filled by the first `select_action`, which is what a synchronous eval
+        does."""
+        return 0
+
     def act(self, batch):
         """Returns (action, did_infer, index within the executed chunk)."""
         fresh = self.policy.count_queued_actions() == 0
@@ -246,6 +252,16 @@ class RtcPolicy(QueuedPolicy):
         self.policy.reset()
         self.prev = None          # previous chunk, model space, index 0 = its launch step
         self.queue = []
+
+    def warmup_hold(self):
+        """`d` steps, because at t=0 no chunk exists yet.
+
+        The first chunk is launched from obs(0) and lands `d` steps later, so the arm has nothing
+        to execute until then and must hold. Without this the harness executes chunk index `d` at
+        step 1, which silently skips the first `d` steps of planned motion -- a head start worth
+        ~9% of a successful episode, and a confound in the aligned curve's own favour. Holding is
+        also what a real arm does at startup."""
+        return self.d
 
     def act(self, batch):
         fresh = not self.queue
@@ -315,6 +331,22 @@ def run_episode(env, actor, task_text, max_steps, device, dt, d,
 
     lat, success, steps, stalls, stale_sum, n_act = [], False, 0, 0, 0, 0
     last_gripper = -1.0
+
+    # Hold until the first chunk exists. `get_libero_dummy_action()`'s [0,...,0,-1] is the
+    # reference no-op: zero EE delta with the gripper open. Counted as stall steps, not as
+    # policy steps, the same way mid-episode stalls are.
+    for _ in range(actor.warmup_hold()):
+        hold = np.array([0, 0, 0, 0, 0, 0, -1.0], dtype=np.float32)
+        obs, _, terminated, _, info = env.step(hold)
+        obs_buf.append(obs)
+        tau, qvel = read_tau_qvel(env._env, inner_idx)
+        acc.add(tau, qvel, phase="", stalled=True)
+        stalls += 1
+        if frames is not None:
+            frames.append(frame_of(obs))
+        if terminated:
+            return bool(info.get("is_success", False)), 0, lat, stalls, acc, len(inner_idx), 0.0
+
     for steps in range(1, max_steps + 1):
         t0 = time.perf_counter()
         action, fresh, idx = actor.act(to_batch(obs_buf[0], task_text))

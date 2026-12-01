@@ -15,6 +15,26 @@ requires 3.12. `setup_lw310.sh` rebuilds it from scratch:
 - **diffusers 0.33.1:** pinned, the newest that works with torch 2.4.
 - **LeRobot:** a copy of `~/lerobot/src/lerobot` at commit `53feaef3`, with `lerobot_py310.patch` applied.
 
+## Changes made to `~/lw310` on 2026-11-30
+
+`bench/smolvlm_prefix_bench.py` needs `transformers`, which the env did not have. Installed under
+the env's own constraints file so the GPU torch and numpy pins could not move:
+
+```bash
+~/lw310/bin/pip install --no-cache-dir -c ~/lw310/constraints.txt "transformers>=4.50,<4.56" num2words pillow
+```
+
+Verified after: `torch 2.4.0a0+07cecf4168.nv24.05` with `cuda True`, `numpy 1.26.4` — both
+unchanged. **Side effect worth knowing:** pip downgraded `huggingface_hub` 1.33.0 → 0.36.2 and added
+`tokenizers 0.21.4`, because transformers 4.55 caps the hub version. The constraints file pins only
+torch and numpy. Nothing in `bench/` uses the hub API that changed, and `~/lerobot/.venv` (which
+does the dataset uploads) is untouched, but restore with
+`~/lw310/bin/pip install "huggingface_hub==1.33.0"` if something breaks.
+
+`transformers` on this board is capped at **4.55** by torch 2.4, while the Mac runs 5.22. The two
+differ in API (`torch_dtype=` vs `dtype=` on `from_pretrained`), so any script meant to run on both
+has to handle it.
+
 ## What `lerobot_py310.patch` changes
 The patch changes syntax and imports only. **No model code changes**, so the Diffusion Policy and ACT
 networks match what `lerobot-train` builds.

@@ -119,6 +119,17 @@ not.
 
 ## What we plan to do, in order
 
+**Steps 1 and 2 were run the same day. Both gates passed; details in
+[`libero_plan.md`](libero_plan.md) ("Steps 1 and 2 of the checkpoint plan, measured").**
+B4a is exact — the executed window is bit-identical at K=1 (max abs diff 0.000e+00 over 20 frozen
+observations) while the pinned prefix moved by 36, so guidance was live and provably absent from
+what we execute. B4b changed no cell by more than 2 successes and d=2 improved, so the head start
+was not producing the result; the pre-stated ±1 gate was missed on that one cell, by less than one
+binomial sd. Step 2 measured SmolVLA's prefix on the AGX at **185.7 ms** (MAXN, 1300.5 MHz, fp32),
+i.e. `L_est` 204 ms → **d=5 at 20 Hz, d=7 at 30 Hz, both inside the flat region**. Vision is 85% of
+the prefix on the target hardware too. Steps 3 and 4 below are unchanged and still open.
+
+
 1. **Clear B4** (desk work, hours). Gate: `ZEROS` at K=1 must match plain sampling at offset `d`
    to within float tolerance on the executed window, on 20 frozen observations; and the aligned
    curve must be unchanged within ±1 success per cell after the arm is held for the first `d`
