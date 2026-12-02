@@ -427,6 +427,317 @@ Candidate delay-tolerance knobs, in order of what they cost us:
 | Delay-conditioned policy (`d` as an input) | retrain | the principled version; the policy learns to predict `d` steps ahead |
 | `n_obs_steps > 1` | retrain | history lets the policy extrapolate its own lag; SmolVLA ships with 1 |
 
+## Finding: H4 holds, and it inverts the method's premise (2026-12-01)
+
+`sim/run_phase_energy.sh`, 20 episodes, `ActuatorEnergy.by_phase` fed for the first time. Successful
+episodes only (7 of 10 at d=0, 7 of 10 at d=10 aligned). The electrical model is
+`e_mech/eta + s_tau2*R/kt^2 + n_joints*P_quiescent*t`, so the three terms are separated below rather
+than quoted as one number -- the quiescent term is proportional to time and would otherwise make
+per-phase power look flat by construction.
+
+### Per-phase power, decomposed (d=0, 7 successful episodes)
+
+| phase | s/ep | mechanical W | **copper (I²R) W** | quiescent W | total W | load-only W |
+|---|---|---|---|---|---|---|
+| reach | 2.48 | 8.61 | 4.77 | 18.0 | 31.4 | 13.38 |
+| grasp | 0.31 | 11.51 | 4.01 | 18.0 | 33.5 | 15.52 |
+| transport | 0.21 | 14.30 | **3.38** | 18.0 | 35.7 | 17.68 |
+| **place** | 0.81 | 10.66 | **6.56** | 18.0 | 35.2 | 17.22 |
+
+**Total power is nearly flat (31-36 W) and that is an artifact**: 18.0 W of it is
+`9 joints x 2 W` of uncalibrated quiescent constant, 51-58% of the figure. The load-dependent part
+varies 13.4-17.7 W, a 32% spread, and the two load terms move in opposite directions:
+
+- **`e_mech` peaks in transport (14.30 W)** -- the fast carry does the most mechanical work.
+- **`s_tau2` peaks in place (6.56 W), 1.9x transport's 3.38 W** -- the precision descent holds and
+  aligns at low velocity, which is current without motion.
+
+So **H4's mechanism is confirmed and its location was wrong.** The plan predicted that "a closed
+gripper holding an object is a sustained stall current for the entire *transport* phase". Stall
+current is indeed phase-dependent, but transport is the phase doing *work*, not holding; the
+holding-against-gravity phase is **place**. Same physics, different phase, and it matters because
+place is the phase a controller might otherwise have been told to coast through.
+
+Staleness also inflates it: at d=10 the place phase runs **1.10 s instead of 0.81 s (+36%)** and
+costs **35.5 J instead of 28.4 J (+25%)**, and a `retreat` phase appears (44.1 J) that does not
+exist at d=0 -- delay makes the arm overshoot and come back.
+
+### The number that settles the project
+
+| | per successful episode |
+|---|---|
+| arm (full model) | **124 J** |
+| SoC at ~8 W over 3.81 s | **30 J** |
+| ratio | **4.1 : 1** |
+| arm with the quiescent term zeroed | 56 J -> still **1.8 : 1** |
+
+The arm dominates, and the conclusion survives deleting the least-trustworthy constant entirely.
+Now put that against the two levers, both measured this session:
+
+| lever | effect on `E_succ` |
+|---|---|
+| raise success 7/10 -> 9/10 (what the aligned time base already did) | **-22.2%** |
+| the best feasible phase-aware SoC saving (0.083 W, see G3) | **-0.2%** |
+
+**Two orders of magnitude.** And the premise this project was built on is that you spend accuracy to
+save watts. For this task it is the reverse: **accuracy is the energy knob.** Actuator energy
+dominates SoC energy 4:1, actuator energy is dominated by whether the attempt succeeds, and so
+anything that raises success rate beats everything that shaves the SoC.
+
+That is not a negative result about the metric -- it is `E_succ` working exactly as the proposal
+argued it would. H4 said SoC-only accounting misranks configurations. It does, by 100x, and the
+misranking is in the direction nobody expected: it makes a 1% power saving look like it competes
+with a 22% accuracy improvement.
+
+It also retrospectively explains why every knob search this session came up empty. We were looking
+for a knob that trades accuracy for compute, in a system whose energy is dominated by accuracy. The
+knob that pays is the one that buys accuracy at no latency cost, and we found one by accident -- the
+chunk re-indexing, which cost nothing and moved success 0/10 -> 7/10 at d=7, and 7/10 -> 9/10 at d=2.
+
+### Caveats, and one of them is load-bearing
+
+- **`P_quiescent = 2.0 W/joint` is a guess** (`measured=False`), and at 9 joints it is 18 W, more
+  than half the arm's reported power. The 4.1:1 ratio is therefore soft; 1.8:1 is the floor. The
+  INA260 rig settles it and remains unbuilt. **Neither bound changes the conclusion**, because both
+  leave the arm larger than the SoC.
+- These are **Panda torques in sim, not SO-100 torques**, and the SO-100's servos are
+  position-controlled with an internal PID, so during fast motion their current is driven by
+  position error and exceeds the quasi-static tau. That makes the real `e_mech` and `s_tau2` larger,
+  which pushes the ratio further toward the arm, not away.
+- One task, one policy, n=7 successful episodes per cell. The 22% figure is the gap between two
+  measured success rates whose Wilson intervals overlap ([40%, 89%] and [60%, 98%]), so it is the
+  right order of magnitude and not a precise coefficient.
+
+## Finding: G3 was answered in October, and it rules out per-phase mode switching (2026-12-01)
+
+`results/switch_overhead.csv` has been in the repo since **26 Oct**, 120 rows, n=40 per switch kind,
+produced by `bench/switch_bench.py`. The P1 gate table has said "G3 switching granularity — **Never
+run.** No `τ_sw`" ever since, and that claim propagated into the checkpoint reviews and into this
+session's own list of blockers, where it was promoted to "the quantity that decides whether the
+controller can exist". It was measured all along. Recomputed from the CSV:
+
+| switch kind | t_return (ms) | t_clock (ms) | **t_stable (ms)** |
+|---|---|---|---|
+| **mode** (nvpmodel, then pin the GPU to the new cap) | 1076 [975, 1184] | 1133 [1036, 1245] | **1359 [1236, 1497]** |
+| **clock** (devfreq min/max inside one mode) | 58 [54, 64] | 58 [54, 65] | **441 [254, 621]** |
+
+Medians with [min, max] over 40 reps. `t_stable` is the one that matters: the time until inference
+latency settles at its new value, not the time until the write returns. The two differ by 1.3 s for
+a mode change, so a controller that trusted `t_return` would believe it had switched while the
+board was still transitioning.
+
+A switch fired **in the middle of an inference** costs that inference nothing measurable: median
+slowdown **−20.8 ms** (i.e. noise), max 123 ms. So there is no penalty for switching at an awkward
+moment — the cost is entirely the stabilisation window.
+
+### Why this closes the phase-aware controller on this task
+
+Phase durations, measured over the 9 successful low-delay episodes of `results/phase_delay.csv`:
+
+| phase | steps/ep | duration @20 Hz | vs a 441 ms clock switch |
+|---|---|---|---|
+| reach | 50.0 | 2500 ms | 5.7x — but reach is the phase that CANNOT be coasted (0/10 at d=14) |
+| **grasp** | 4.6 | **230 ms** | **0.52x — the phase ends before the clock settles** |
+| **transport** | 5.0 | **250 ms** | **0.57x — same** |
+| place | 18.2 | 910 ms | 2.1x |
+
+**Every phase that might tolerate delay is shorter than, or barely longer than, the time it takes
+to change the power state.** And a mode switch at 1359 ms exceeds grasp + transport + place
+combined (1390 ms is barely above it, and that assumes zero reach). In a 3.85 s episode, four mode
+switches would need 5.44 s. Per-phase mode switching is ruled out by arithmetic, not by economics.
+
+The one case that could work is coasting through `place` alone with a clock switch:
+
+```
+saving while coasting   0.68 W x 0.91 s = 619 mJ
+lost to the 441 ms ramp 0.68 W x 0.441 s = 300 mJ
+net                                     ~ 319 mJ per 3.85 s episode = 0.083 W = 1.0% of an ~8 W board
+```
+
+**1.0%** — the same number as the AGX decoupling gap that P2 rejected as too weak to pay, reached
+from a completely independent direction. The ceiling converges there because switch latency and
+phase duration bound it, regardless of which phases turn out delay-tolerant. Resolving the
+`place` dose question (is it 6/10 because of staleness, or because it only got 1.6 high-delay
+chunks?) would move the *un-switched* ceiling from 1.0% to 3.0%, but it cannot move the switched
+one much, because `place` is the only tolerant candidate long enough to switch for at all.
+
+### What G3's answer is
+
+> **G3 (switching granularity): FAILS at phase granularity, PASSES at episode granularity.**
+> Mode switching needs 1.36 s to stabilise against phases of 0.23-0.91 s. Clock switching needs
+> 441 ms and is usable only for `place`. The saving a feasible switch leaves is ~0.083 W, about
+> 3x the AGX's 0.024 W replicate floor — detectable, but the same order as the decoupled-tuning
+> gap the method is supposed to beat.
+
+That is a real result and it belongs in the paper. It says *why* per-phase power switching does not
+pay on a 4-second pick-and-place, in units anyone can check: the actuator decides the phase
+durations and the SoC decides the switch latency, and on this task the second is larger than the
+first.
+
+### What it does not close
+
+The arithmetic above is entirely about the **SoC**, whose whole dynamic range is 0.7 W (7.31 to
+8.01 W across live states). The **arm** is not bounded by that: `E_act` runs 122-431 J per episode
+against roughly 31 J of SoC energy over the same 3.85 s, an order of magnitude more. If the arm's
+draw is phase-dependent and the controller can influence it -- through trajectory length, stalls, or
+the number of attempts -- then the ceiling is set by the larger quantity. That is H4, and
+`sim/run_phase_energy.sh` is the experiment; `ActuatorEnergy.by_phase` had been accumulating since
+it was written with nothing ever passing it a phase.
+
+Two caveats on these numbers. They are the **AGX** and must not be pooled with the Nano, whose
+switch latencies are unmeasured and whose decoupling gap was 2.6%. And they are from the *diffusion*
+policy's harness at K=4, so `t_stable` is the time for *that* workload's latency to settle; the
+transition is a property of the board, but the stability criterion is measured through a policy.
+
+## Finding: the staleness budget IS phase-dependent, and the critical phase is reach (2026-12-01)
+
+H1's phase clause, tested directly for the first time. A delay that is fatal when applied uniformly
+(d=14, 700 ms -> 0/10) is injected during **one phase at a time**, with the known-good d=2 (100 ms)
+everywhere else. `sim/run_phase_delay.sh`, n=10 per cell, seeded from 1000.
+
+| phase given d=14 | success | 95% Wilson | hi chunks/ep | episodes with any | E_act / success |
+|---|---|---|---|---|---|
+| none (uniform d=2) | 9/10 | [60%, 98%] | 0.0 | 0/10 | 174 J |
+| **reach** | **0/10** | [0%, 28%] | 18.6 | 10/10 | inf |
+| grasp | 9/10 | [60%, 98%] | 0.2 | **2/10** | 175 J |
+| transport | 9/10 | [60%, 98%] | 0.5 | **5/10** | 175 J |
+| **place** | **6/10** | [31%, 83%] | 1.6 | 8/10 | 435 J |
+| all (uniform d=14) | 0/10 | [0%, 28%] | 28.0 | 10/10 | inf |
+
+Both controls reproduce: `none` applied zero high-delay chunks and scored 9/10, `all` applied 28
+and scored 0/10.
+
+**The gate passes: the budget is not uniform across phases.** reach at 0/10 and place at 6/10 do
+not overlap with each other at the extremes of their intervals in the way `none` and `all` do, and
+the ordering is unambiguous. A phase-aware controller therefore has something to allocate, which is
+the first direct evidence for H1's phase clause in the project's history.
+
+**But the direction is the opposite of what the method assumed.** Every version of the proposal has
+reasoned that the *precision terminal* phase -- insert on the real rig, place here -- is the one that
+needs inference budget, and that reach can coast. Measured, it is the reverse: a stale observation
+during **reach** is fatal, while the same staleness during place costs 3 of 10. The plausible
+mechanism is that reach is the only phase doing closed-loop servoing over a large position error, so
+acting on a 700 ms-old observation overshoots; by the time the bowl is held and roughly over the
+plate the chunk already encodes the descent and the phase is nearly open-loop. That is a hypothesis,
+not a measurement.
+
+If it survives, the controller's policy inverts: **spend on approach, coast on placement.** That is
+a more interesting claim than the original because it is counterintuitive and it is cheap to act on.
+
+### The confound that limits it, and it is serious
+
+**Exposure is wildly unequal and is partly an outcome rather than an input.** reach received 18.6
+high-delay chunks per episode against place's 1.6. Much of that is circular: a high delay during
+reach prevents the grasp, so the episode never leaves reach, so it accumulates 28 chunks of reach
+and times out. The 18.6 is a consequence of the failure as much as its cause.
+
+Worse for the weak cells, `grasp` applied a high-delay chunk in only **2 of 10** episodes and
+`transport` in **5 of 10** -- the phases are 9-12 and 4-7 steps long against a 10-step chunk, so most
+episodes never launch a chunk inside them at all. **Their 9/10 is close to meaningless** and must not
+be read as "grasp tolerates delay". It means "grasp was barely tested".
+
+So the defensible claim is narrower than the table looks: **reach is delay-critical and place is
+moderately affected; grasp and transport are under-exposed and uninformative.** Equalising exposure
+is the necessary follow-up -- inject a fixed number of high-delay chunks inside each phase rather
+than a fixed delay for the phase's whole duration, so every cell pays the same dose.
+
+### Dose equalised (`results/phase_dose.csv`): reach confirmed, no phase shown tolerant
+
+The sweep above gave every phase as many stale chunks as its duration allowed, which made the cells
+incomparable. Re-run with the high delay capped at **two chunk launches per phase** (`--dose 2`):
+
+| phase given d=14, dose 2 | success | 95% Wilson | hi chunks/ep | episodes dosed | paired vs `none` |
+|---|---|---|---|---|---|
+| none (uniform d=2) | 9/10 | [60%, 98%] | 0.0 | 0/10 | — |
+| **reach** | **2/10** | [6%, 51%] | **1.0** | 10/10 | **7-0, p=0.0156** |
+| grasp | 9/10 | [60%, 98%] | 0.2 | 2/10 | 0-0, p=1.0000 |
+| transport | 9/10 | [60%, 98%] | 0.5 | 5/10 | 0-0, p=1.0000 |
+| place | 6/10 | [31%, 83%] | 1.6 | 8/10 | 3-0, p=0.2500 |
+| all (uniform d=14) | 0/10 | [0%, 28%] | 28.0 | 10/10 | — |
+
+**The exposure confound now runs the other way, which is the useful part.** reach took only **1.0**
+high-delay chunk per episode against place's **1.6** -- fewer stale chunks -- and was hurt far more
+(2/10 vs 6/10). So reach's sensitivity cannot be explained by it having received more delay, which
+was the obvious objection to the first sweep. Paired across shared init states, reach vs the control
+is **7-0 discordant, p=0.0156**.
+
+**What is established:** a single stale chunk during reach costs the episode. That is H1's phase
+clause, directly evidenced, for one phase.
+
+**What is NOT established, and I am rejecting my own gate as written.** The pre-stated gate was
+"reach collapses while at least one other phase holds near the `none` control, with non-overlapping
+Wilson intervals between them". Taken literally it passes: reach [6%, 51%] and grasp [60%, 98%] do
+not overlap. But **grasp took 0.2 chunks per episode and its paired test is 0-0** -- it carries
+exactly zero information, and treating "untested" as "tolerant" is the error the first sweep already
+made. The gate was badly specified: it never required the comparison phase to be adequately dosed.
+Reading it properly:
+
+- `place` is **not** distinguishable from the control (3-0, p=0.2500) **nor** from reach
+  (2-6 the other way, p=0.2891). Its 6/10 is suggestive of partial tolerance and nothing more.
+- `grasp` and `transport` are **structurally untestable at T_a=10**, and no re-run fixes it: they
+  last 4.6 and 5.0 steps while one chunk covers 10 steps (14 with the stalls d=14 forces). You
+  cannot land two chunk launches inside a phase shorter than one chunk.
+
+So **no phase has been shown to tolerate delay**, and a phase-aware controller still has nothing
+demonstrated to coast through.
+
+### The three limits that converge, and this is the real result
+
+Testing grasp and transport would need `T_a <= 4`, which changes the inference rate and confounds
+the thing being measured. That is not an accident of this experiment -- it is the same wall from a
+third direction:
+
+| limit | value |
+|---|---|
+| controller decision granularity (one chunk at T_a=10) | **500 ms** |
+| clock-switch stabilisation (G3, measured) | **441 ms** |
+| duration of the phases we would want to coast through | **230-250 ms** |
+
+**The controller's temporal resolution is coarser than the structure it is trying to exploit.** The
+phases that might tolerate delay are half the length of the shortest decision the controller can
+make, and half the length of the fastest power-state change the board can complete. Shrinking T_a
+to match them raises the inference rate, which costs the energy the switch was meant to save.
+
+That is a clean, quantitative reason phase-aware power control does not pay on a 4-second
+pick-and-place, and it does not depend on any of the knob results: it follows from the actuator
+setting the phase durations and the SoC setting both the switch latency and the chunk duration.
+A task with phases lasting seconds -- the custom insertion task, a slow approach -- is the condition
+under which the method could work, and stating that condition precisely is worth more than another
+knob sweep.
+
+### A side observation on H4
+
+`place` succeeds 6/10 but at **435 J per success against 174 J for the uniform-low control** -- 2.5x.
+So delay during place does not only cost successes, it makes the successes themselves expensive,
+presumably through longer corrective motion. Energy per success sees that and a success-rate metric
+does not, which is H4's argument arriving in a new place.
+
+### What had to be fixed first: phases.py was broken three ways
+
+The labeller is marked FIRST PASS and its own docstring says to validate it by dumping labelled
+frames "before any number computed per phase is quoted". It never had been. It returned **"reach"
+for all 280 steps of every episode**, so the first run of this experiment applied the high delay to
+nothing and returned a clean-looking 2/2.
+
+| bug | effect |
+|---|---|
+| `keys_for` accepted relative keys | `_to_robot0_eef_pos` also ends in `_pos` and one contains "bowl", so it selected `akita_black_bowl_1_to_robot0_eef` as the TARGET and measured distance to a displacement vector |
+| `CLOSED_APERTURE = 0.05` | measured aperture is 0.078 open and 0.0015 closed; 0.05 labels a half-open gripper closed, which it is not |
+| `NEAR_OBJECT_M = 0.06` | **while holding the bowl, eef-to-object is 0.062** -- missed by 2 mm, so `holding` was never true and every phase collapsed into reach |
+
+All three are now set from values measured on a trajectory that succeeds, with the measurements in
+the comments. `lifted` also became a latch: once the bowl is set down on the plate it is no longer
+above its resting height, so an instantaneous test sent the label back to 'grasp' at the moment of
+success, and every successful episode ended `place -> grasp`.
+
+Validated across six episodes; successes now read
+`reach:46 grasp:9 transport:7 place:19` in the order `reach -> grasp -> transport -> place`.
+
+**This was load-bearing well beyond this experiment.** `phases.py` underpins H1's phase clause,
+every per-phase energy table, and the claim that sim supplies exact phases where the real rig could
+not (the thing that blocked G3). Every per-phase number the project might have quoted would have
+been one phase mislabelled as six.
+
 ## Steps 1 and 2 of the checkpoint plan, measured (2026-11-30, later)
 
 ### B4a: the ZEROS-equals-plain-sampling claim is exact
@@ -509,6 +820,39 @@ requested resolution never reaches the model. SmolVLA never uses that path; `pre
 `resize_with_pad(img, 512, 512)` and feeds one tile per camera. The flat-in-resolution column is
 what gave it away, which is the same tell that caught the thermal drift in `knob_screen.py`: when a
 knob moves nothing at all, suspect the plumbing before the knob.
+
+### Both boards measured, and the Nano is the binding regime (2026-12-01)
+
+`bench/smolvlm_prefix_bench.py`, 7 interleaved rounds, SmolVLA's own path (one tile per camera,
+first 16 text layers). `results/smolvlm_prefix.csv`. **Rows from the two boards are never pooled**
+-- different rails, and here also different torch (2.4.0 on the AGX, 2.11.0 on the Nano).
+
+| board | dtype | res | cams | prefix (ms) | vision | text | d @20Hz | d @30Hz | L_est |
+|---|---|---|---|---|---|---|---|---|---|
+| AGX Orin | fp32 | 512 | 2 | 185.7 | 157.3 | 37.1 | 5 | 7 | 204 |
+| AGX Orin | **fp16** | 512 | 2 | **48.2** | 38.4 | 28.8 | **2** | **2** | 53 |
+| AGX Orin | fp32 | 512 | 1 | 99.8 | 81.0 | 30.4 | 3 | 4 | 110 |
+| AGX Orin | fp32 | 384 | 2 | 104.5 | 85.9 | 41.7 | 3 | 4 | 115 |
+| AGX Orin | fp32 | 256 | 2 | 51.4 | 38.3 | 36.2 | 2 | 2 | 57 |
+| **Orin Nano** | fp32 | 512 | 2 | **448.3** | 381.5 | 88.9 | **10** | **15** | 493 |
+
+Three things follow.
+
+1. **The Nano sits exactly on the cliff.** `L_est` 493 ms is **d=10 at 20 Hz -- the last value that
+   scored above zero** -- and d=15 at 30 Hz, which is past it. At max GPU clock (1020 MHz, pmode 2)
+   it has no headroom at all. So the binding regime we could not find on the AGX exists, and it is
+   the Nano. That makes the Nano the platform where a controller has anything to do, and it turns
+   P3's "held-out system scale" axis from a side note into the centrepiece.
+2. **fp16 on the AGX is a 3.9x latency cut for free** (185.7 -> 48.2 ms), which is larger than any
+   algorithmic knob we tested and does not change the model's function the way resolution did. It
+   is untested for accuracy -- numerics differ, and that needs a sim run at fp16 before it can be
+   claimed as free. If it holds, the AGX has ~450 ms of slack at 20 Hz to trade for watts.
+3. **Vision is 85% of the prefix on both boards** (157.3/185.7 and 381.5/448.3), measured
+   independently on two different GPUs and two different torch versions. The decomposition is a
+   property of the model, not of a platform.
+
+The Nano is 2.4x slower than the AGX on identical work, which is the right order for the two parts'
+memory bandwidth and is the first direct cross-board comparison of this workload.
 
 ### What step 2 still cannot answer
 

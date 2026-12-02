@@ -54,7 +54,7 @@ cite the proposal's.
 | G1a fixed config feasible | Failed in PyTorch (K=16 is 671 ms against a 533 ms chunk); **passed** via the TensorRT U-Net hybrid (~128 ms, d=4) |
 | G1b coupling exists | **Passed** — 4 distinct states win across the PyTorch grid, 3 across TensorRT |
 | G2 DVFS vs race-to-idle | **DVFS wins.** `50W@408` cheapest in 8 of 12 cells; P_idle barely moves (7.7–9.8 W) while P_busy more than doubles |
-| G3 switching granularity | **Never run.** No `τ_sw`, so no evidence per-phase switching is cheap enough to do — which H1 and H2 both assume |
+| G3 switching granularity | **Run, and it answers the gate — the table said "never run" through three documents while `results/switch_overhead.csv` sat in the repo from Oct 26.** Recomputed, n=40 per kind: a **mode** switch (nvpmodel) takes 1076 ms to return and **1359 ms to stabilise**; a **clock** switch (devfreq within a mode) 58 ms to return and **441 ms to stabilise**. An in-flight switch costs the inference nothing measurable (median −20.8 ms). **Verdict: per-phase mode switching is impossible, not merely expensive** — grasp lasts 230 ms and transport 250 ms, so a 1359 ms transition exceeds all three non-reach phases combined. Clock switching is feasible only for phases longer than ~0.9 s |
 | G4 TensorRT usable | **Passed** as a hybrid |
 | G5 policy ≥ 12/20 | **Failed** — 0/10, 1/10, 3/10; every block fails at the same phase |
 | G6 tegrastats calibrated | **Never evaluated.** No INA260 rig, so all power is uncalibrated module-rail `tegrastats` and actuator energy is unmeasured (H4 untestable) |

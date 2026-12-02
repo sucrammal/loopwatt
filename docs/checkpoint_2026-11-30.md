@@ -175,3 +175,130 @@ Each keeps the thesis — spend compute where the task is critical, measured in 
 3. H1 was written assuming the deadline or staleness would bind. Sim says staleness binds but the
    deadline does not, and the hardware grid predicted the opposite. Which instrument do we trust
    for the paper — and is the discrepancy itself the result?
+
+---
+
+# Addendum — 2026-12-01
+
+Everything in the plan above was run, plus three experiments it did not anticipate. Two of its four
+hypothesis verdicts change, and **the project's premise inverts**.
+
+## Executive summary of the addendum
+
+The plan's steps 1 and 2 both passed. Then three further measurements landed, and together they
+answer the question the whole project has been circling — *is there a knob a phase-aware controller
+can turn?* — with **no, and here is the arithmetic.** The staleness budget is phase-dependent
+(reach is fatal, place is survivable), so H1's phase clause finally has direct evidence. But per-phase
+power switching cannot pay: a power-mode transition takes **1359 ms** to stabilise while the
+coastable phases last **230-250 ms**, and even the one feasible switch leaves ~1.0% of board power —
+the same figure P2 already rejected. Meanwhile the arm turns out to dominate the SoC **4.1:1** in
+energy per episode, and the arm's energy is governed by whether the attempt succeeds. Raising success
+7/10 -> 9/10 cuts `E_succ` by **22.2%**; the best feasible power saving cuts it by **0.2%**. Accuracy
+is the energy knob, which is the opposite of the premise the proposal was written on.
+
+**Retracted this session:** my own claim that G3/`τ_sw` was unmeasured and was "the quantity that
+decides whether the controller can exist". It was measured on 26 Oct and has been in
+`results/switch_overhead.csv` ever since; the P1 gate table's "Never run" propagated into both
+checkpoint reviews and into my blocker list. Also retracted: the staleness cliff at d>=5 (an
+artifact of a mis-specified async baseline), "K comes back under delay" (an artifact of RTC's
+guidance schedule), and "the constraint is probably the chunk deadline".
+
+## Revised hypothesis table
+
+| | status on 2026-11-30 | **status now** | what changed |
+|---|---|---|---|
+| **H1** (coupling) | mechanism supported, consequence refuted | **phase clause supported, switching refuted** | The staleness budget *is* phase-dependent — reach 0/10 vs place 6/10 at d=14. But G3 shows the coastable phases are shorter than a power-state transition, so the coupling cannot be exploited at phase granularity |
+| **H2** (savings) | untestable as posed | **refuted on arithmetic, no controller needed** | Best feasible phase-aware saving is 0.083 W = 0.2% of `E_succ`, against a 0.024 W replicate floor. The bootstrap interval would be meaningless at that size |
+| **H3** (no cost to success) | vacuous | **vacuous, and now obviously so** | K=1 with correct async alignment is simultaneously the most accurate and cheapest configuration. There is nothing to trade and so no δ to respect |
+| **H4** (actuator energy) | supported | **supported, and it is now the main result** | Arm:SoC = 4.1:1 per episode (1.8:1 even with the uncalibrated quiescent term zeroed). Per-phase `s_tau2` varies 1.9x and peaks in **place**, not transport as predicted. SoC-only accounting misranks by ~100x |
+
+## What was measured after the plan was written
+
+**B4a — the `ZEROS` attribution is exact.** 20 frozen observations, identical noise: the executed
+window is **bit-identical** (max abs diff 0.000e+00) at K=1 while the pinned prefix moves by 36, so
+guidance is live and provably absent from what we execute. K=5 diverges as predicted. The ~500 ms
+budget rests on a proof, not a reading of the source.
+
+**B4b — the head start was not the cause.** Holding the arm for `d` steps before its first chunk
+changed no cell by more than 2 successes, and d=2 *improved* (7/10 -> 9/10). The pre-stated ±1 gate
+was missed on that one cell, by less than one binomial sd; recorded as a miss rather than widened.
+
+**Step 2 — both boards, and the Nano is the binding regime.** SmolVLA's prefix measured directly
+under `transformers` (the real policy cannot run on either board: CUDA torch for JetPack 6 is
+Python 3.10 only, LeRobot needs 3.12, and the py3.10 patch excludes SmolVLA).
+
+| board | dtype | prefix | d@20Hz | d@30Hz |
+|---|---|---|---|---|
+| AGX Orin | fp32 | 185.7 ms | 5 | 7 |
+| AGX Orin | **fp16** | **48.2 ms** | 2 | 2 |
+| Orin Nano | fp32 | **448.3 ms** | **10** | **15** |
+
+The AGX has headroom; **the Nano sits exactly on the cliff** at max GPU clock. fp16 is a 3.9x cut,
+larger than any algorithmic knob tested, and untested for accuracy. Vision is 85% of the prefix on
+both boards — a property of the model, measured on two GPUs and two torch versions.
+
+**The phase-dependence result (new).** A uniformly fatal delay (d=14) injected one phase at a time:
+reach **0/10**, place **6/10**, grasp and transport 9/10 but dosed in only 2/10 and 5/10 episodes
+respectively, so those two are **uninformative, not tolerant**. The critical phase is **reach**, the
+opposite of what every version of the proposal assumed — plausibly because reach is the only phase
+servoing over a large position error. Re-run with the dose equalised at two chunks per
+phase: reach **2/10** on **1.0** stale chunks per episode (paired 7-0 vs control, **p=0.0156**)
+against place's **6/10** on **1.6** -- fewer stale chunks, more damage, so the exposure confound now
+runs *against* the artifact explanation. But **no phase is shown tolerant**: place is
+indistinguishable from both the control (p=0.25) and reach (p=0.29), and grasp and transport are
+**structurally untestable at T_a=10** because they last 4.6 and 5.0 steps while a chunk covers 10.
+My pre-stated gate passes only on an under-dosed cell and I am rejecting it.
+
+**G3 (new, from October's data).** Mode switch `t_stable` **1359 ms**, clock switch **441 ms**,
+in-flight switch costs nothing measurable. Against phase durations of reach 2500 ms, place 910 ms,
+transport 250 ms, grasp 230 ms: **per-phase mode switching is ruled out by arithmetic.** Verdict:
+G3 fails at phase granularity, passes at episode granularity.
+
+**H4 per phase (new).** `ActuatorEnergy.by_phase` fed for the first time — it had accumulated since
+the module was written with nothing ever passing it a phase. `e_mech` peaks in transport (the carry
+does the work); `s_tau2` peaks in **place** at 1.9x transport (holding at low velocity is current
+without motion). Delay inflates place by +36% duration and +25% energy.
+
+**And `phases.py` was broken three ways**, returning `reach` for all 280 steps of every episode:
+`keys_for` selected a relative-position vector as the target, `CLOSED_APERTURE` called a half-open
+gripper closed, and `NEAR_OBJECT_M` missed the held-bowl distance of 0.062 m **by 2 mm**. Every
+per-phase number this project might have published would have been one phase mislabelled as six.
+
+## What the project should become
+
+The honest framing, in one sentence: **for an edge VLA doing short manipulation, energy per
+successful task is dominated by the actuator, the actuator is dominated by success rate, and the
+largest available saving is therefore correct asynchronous execution — not power-state selection.**
+
+That is a defensible contribution with four measured legs, none of which needs the controller:
+
+1. **Correct async alignment is worth 5x the delay budget** (100 ms -> 500 ms), and no published VLA
+   evaluation has to get it right because they all run synchronously.
+2. **The denoising-step knob is degenerate for flow-matching VLAs** — more steps buy sampling
+   variance, with a measured mechanism (3.67x sample sd, 4.2x on the gripper channel).
+3. **Per-phase power switching cannot pay on short tasks**, because switch latency exceeds phase
+   duration. Measured in units anyone can check.
+4. **SoC-only accounting misranks by ~100x** when the arm is in the loop. H4, confirmed, and the
+   reason the other three matter.
+
+The controller the proposal promised does not follow from this, and the write-up should say so in
+the abstract rather than the limitations.
+
+## Next, in order
+
+1. ~~Finish `run_phase_dose.sh`~~ **done** — reach confirmed delay-critical (p=0.0156), no phase
+   shown tolerant, and a third independent limit found: the controller's decision granularity
+   (500 ms per chunk) and the clock-switch stabilisation (441 ms) are both **about twice the
+   duration of the phases worth coasting through** (230-250 ms). The controller's temporal
+   resolution is coarser than the structure it is trying to exploit. That is the sharpest statement
+   of why this task cannot support the method, and it names the condition under which another could:
+   phases lasting seconds.
+2. **fp16 accuracy check in sim** (free, local). Gate: success within 1 of fp32 at d=0. If it holds,
+   the AGX's prefix is 48 ms and the delay budget question is closed on real hardware.
+3. **Nano switch latencies** (needs the board, no sudo required for `t_return` only). The Nano is
+   the binding regime and its `τ_sw` is unmeasured; the AGX's must not be assumed to transfer.
+4. **The INA260 rig**, which is now the single highest-value hardware task rather than a leftover:
+   `P_quiescent` is a guess worth 18 of the arm's 31-36 W, and the 4.1:1 ratio is the main result's
+   load-bearing number.
+5. Drop: the equalised-exposure refinement of the *un-switched* ceiling (1.0% -> 3.0%) does not
+   change any decision, because G3 caps the switched ceiling at ~1% regardless.

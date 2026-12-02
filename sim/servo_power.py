@@ -103,6 +103,31 @@ class ActuatorEnergy:
             a.steps += 1
             a.stall_steps += int(stalled)
 
+    def phase_energy(self, spec: ServoSpec = None, n_joints: int = 0) -> dict[str, tuple]:
+        """(electrical energy J, seconds, stall steps) per phase, same model as `e_actuator_j`.
+
+        `by_phase` has been accumulated since this module was written and nothing ever passed a
+        phase, so every per-phase figure was silently landing in the "" bucket. It is fed now
+        because H4 makes a specifically PHASE-dependent claim -- a closed gripper holding a load
+        is stall current for the whole transport, zero velocity and nonzero draw -- and the only
+        way to see that is per phase. Power (J/s) is the comparable quantity across phases of
+        very different duration, so the seconds come back alongside the joules.
+        """
+        spec = spec or DEFAULT_SPEC
+        out = {}
+        for ph, acc in self.by_phase.items():
+            row = acc.as_row("")
+            e = electrical_energy(row, spec, n_joints or 1, "")["e_actuator_j"]
+            # s_tau2 and e_mech come back too, and they are the point. The electrical model is
+            # e_mech/eta + s_tau2*R/kt^2 + n_joints*P_quiescent*t, and the quiescent term is
+            # proportional to TIME -- so if it dominates, per-phase power is flat by construction
+            # and says nothing about the robot. H4's claim is about the s_tau2 (I^2 R) term: a
+            # closed gripper holding a load draws current at zero velocity, so it shows up in
+            # s_tau2 and not in e_mech. Reporting the raw integrals per phase keeps the
+            # decomposition an analysis-time choice, as the repo rule requires.
+            out[ph] = (e, acc.t_active, acc.stall_steps, acc.s_tau2, acc.e_mech)
+        return out
+
     def as_row(self, prefix: str = "", spec: ServoSpec = None, n_joints: int = 0) -> dict:
         """Raw integrals plus the one number to actually use."""
         row = self.total.as_row(prefix)

@@ -16,12 +16,24 @@ Phases follow the real rig's six so the two are comparable:
 
 import numpy as np
 
-# Gripper aperture = qpos[0] - qpos[1]; the shipped normalizer stats put the fingers at +/-0.027,
-# so fully open is ~0.08 and closed on an object is well under 0.05.
-CLOSED_APERTURE = 0.05
-NEAR_OBJECT_M = 0.06      # eef-to-object distance that counts as "at" the object
-LIFTED_M = 0.03           # height above resting z that counts as picked up
-AT_TARGET_M = 0.10        # planar distance to the target that counts as "over" it
+# Gripper aperture = qpos[0] - qpos[1]. MEASURED on libero_spatial[0] rather than assumed: the
+# Panda's two finger joints are symmetric and opposite, so qpos reads [+0.0387, -0.0387] fully
+# open (aperture 0.078) and [+0.0008, -0.0006] closed (aperture 0.0015). The first pass used
+# 0.05, which labels a HALF-OPEN gripper as closed -- at mid-reach the aperture passes through
+# 0.032 and 0.042, both under that threshold. 0.02 sits clear of the open value and well above
+# the closed one.
+CLOSED_APERTURE = 0.02
+# MEASURED on libero_spatial[0], seed 1000, episode 0 -- a trajectory that succeeds in 81 steps.
+# While the bowl is held, eef-to-object settles at 0.062 m, because the bowl's centre sits inside
+# and below the closed fingers. The first pass used 0.06, missing it by 2 mm, and `holding` was
+# therefore NEVER true: every step of every episode came back "reach". 0.08 clears the held
+# distance while still excluding a gripper that closed on nothing (seed 1001 closes empty and
+# oscillates at 0.089-0.197).
+NEAR_OBJECT_M = 0.08      # eef-to-object distance that counts as "at" the object
+LIFTED_M = 0.03           # height above resting z that counts as picked up; held z is +0.107
+# The bowl starts only 0.117 m from the plate on this task, so 'transport' is inherently short
+# here -- it is a place-on with the target already nearby, not a long carry.
+AT_TARGET_M = 0.08        # planar distance to the target that counts as "over" it
 
 PHASES = ["reach", "grasp", "transport", "place", "release", "retreat"]
 
@@ -38,10 +50,12 @@ class PhaseLabeler:
         self.tgt = target_key
         self.rest_z = None
         self.has_held = False
+        self.has_lifted = False
 
     def reset(self):
         self.rest_z = None
         self.has_held = False
+        self.has_lifted = False
 
     def __call__(self, obs) -> str:
         obj_pos = np.asarray(obs[f"{self.obj}_pos"])
@@ -58,7 +72,12 @@ class PhaseLabeler:
 
         if holding:
             self.has_held = True
-            if not lifted:
+            # `lifted` is a latch, not an instantaneous test. Once the bowl is set down on the
+            # plate it is no longer above its resting height, so an instantaneous test sends the
+            # label back to 'grasp' at the very moment the task is being completed -- every
+            # successful episode ended `place -> grasp`. Phases are monotone in progress.
+            self.has_lifted = self.has_lifted or lifted
+            if not self.has_lifted:
                 return "grasp"
             return "place" if d_tgt < AT_TARGET_M else "transport"
 
@@ -68,17 +87,42 @@ class PhaseLabeler:
         return "release" if d_obj < NEAR_OBJECT_M else "retreat"
 
 
+def inner(env):
+    """Unwrap to whatever actually owns `_get_observations`.
+
+    The stack is lerobot's `LiberoEnv` -> LIBERO's `OffScreenRenderEnv` (a `ControlEnv`, which
+    holds the real env as `.env`) -> the robosuite task env. Only the last one has the raw
+    observation with object poses, and the depth of the stack is not something to hardcode.
+    """
+    for _ in range(4):
+        if hasattr(env, "_get_observations"):
+            return env
+        env = getattr(env, "_env", None) or getattr(env, "env", None)
+        if env is None:
+            break
+    raise SystemExit("could not find the robosuite env that owns _get_observations")
+
+
 def keys_for(env) -> tuple[str, str]:
     """Guess (object, target) observation prefixes from what the scene actually publishes.
 
     Returns the first movable object and the first plausible target. Explicit keys beat this --
     it exists so a new task runs at all, not so the guess goes unexamined.
     """
-    names = sorted({k[: -len("_pos")] for k in env._get_observations() if k.endswith("_pos")
-                    and not k.startswith("robot0")})
+    env = inner(env)
+    # `_to_robot0_eef_pos` keys also end in `_pos`, so a naive filter admits them as objects --
+    # and because one of them contains "bowl", the first pass selected
+    # `akita_black_bowl_1_to_robot0_eef` as the TARGET and measured distance to a relative
+    # displacement vector. Exclude anything relative, not just the robot's own keys.
+    names = sorted({k[: -len("_pos")] for k in env._get_observations()
+                    if k.endswith("_pos") and not k.startswith("robot0") and "_to_" not in k})
     if not names:
         raise SystemExit("no object poses in the observation; pass the keys explicitly")
-    targets = [n for n in names if any(t in n for t in ("plate", "basket", "tray", "bowl"))]
-    obj = names[0]
-    tgt = next((t for t in targets if t != obj), names[-1])
+    # Containers are targets; the thing being moved is not. Prefer a real container, and never
+    # return the object as its own target.
+    containers = [n for n in names if any(t in n for t in ("plate", "basket", "tray"))]
+    obj = next((n for n in names if n not in containers), names[0])
+    tgt = next((t for t in containers if t != obj), None)
+    if tgt is None:
+        raise SystemExit(f"no container-like target among {names}; pass the keys explicitly")
     return obj, tgt
