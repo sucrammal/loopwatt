@@ -19,7 +19,8 @@ here first and the documentation repo cites it — never the reverse.
 | Project in one page | [`docs/overview.md`](docs/overview.md) |
 | P1 method and what each gate returned | [`docs/P1_guide.md`](docs/P1_guide.md) |
 | P1 results: on-arm trials, async engine | [`docs/P1_results.md`](docs/P1_results.md) |
-| Latest checkpoint review (2026-11-18) | [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
+| **Latest checkpoint review (2026-12-01)** | [`docs/checkpoint_2026-12-01.md`](docs/checkpoint_2026-12-01.md) |
+| Prior checkpoints | [`docs/checkpoint_2026-11-30.md`](docs/checkpoint_2026-11-30.md), [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
 | Training-config bugs and retrain commands | [`docs/retrain_brief_v2.md`](docs/retrain_brief_v2.md) |
 | Jetson environments (two, both required) | [`jetson/README.md`](jetson/README.md) |
 
@@ -128,9 +129,89 @@ actually couples.
   deadline: `d=5, T_a=4` stalls every chunk and scores 7/10, while `d=14, T_a=20` never stalls and
   scores 0/10. So `L ≤ T_a·dt` does not bind in sim, and stalling is nearly free. Full tables in
   [`docs/libero_plan.md`](docs/libero_plan.md) ("the async baseline was mis-specified").
-  Current order of work: delay-tolerance knobs past d=10 — RTC guidance at d≥14 (free, running),
-  then action blending, then the retrain-gated ones (training-time RTC, delay conditioning,
-  `n_obs_steps` > 1).
+  **Replicated at a fresh seed (2026-12-01), n=20, seed 2000:** sync d=0 **15/20**, naive d=10
+  **0/20**, aligned d=10 **10/20**, paired exact McNemar **p=0.0020** — all three pre-stated gates
+  passed. The two d=10 cells differ in the chunk index only (`ZEROS` is bit-exact against plain
+  sampling at K=1), so `E_succ` goes from infinite to 543 J for free. `sim/run_headline.sh` →
+  `sim/results/headline.csv`.
+
+  **And the budget is now priced.** `analysis/slack_value.py` against
+  `results/smolvla_feasibility.csv` (the one file with SmolVLA latency *and* AGX power on the same
+  cells): a 500 ms budget buys **17.2% of chunk energy, +2.07 W mean, over a 100 ms budget — but
+  only the first 80 ms of the 400.** The frontier saturates at L=178 ms (`MAXN_gpu408`,
+  trt_fp16_expert, 5.005 J/chunk) because idle is **49% of chunk energy** at that state
+  (`P_idle` = 7.62 W) and no latency knob reaches the idle floor. Note the contrast that decides the
+  project's shape: 1.0% is what a *controller* adds over static tuning; 17.2% is what *static*
+  tuning gains when the budget grows. n=1 per cell, so the sign is safe against the 0.024 W floor
+  and the magnitude is not.
+
+  ### The operating point (use this unless you have a reason not to)
+
+  | | |
+  |---|---|
+  | **Policy** | `HuggingFaceVLA/smolvla_libero`, K=1, T_a=10, 2 cameras, res 512 (checkpoint's own) |
+  | **Time base** | aligned — execute chunk index `d`, never 0. `--rtc guided --rtc-schedule ZEROS` |
+  | **Latency target** | **L ≈ 200 ms (d=4).** The energy optimum sits *at* the success curve's knee — spend latency up to d=4 and not one step past it |
+  | **AGX state** | `MODE_50W_gpu408` + TensorRT fp16 expert, L=184.4 ms, d=4 |
+  | **`E_succ`** | 360 J/success (74% success) |
+
+  **Superseded 2026-12-01:** the earlier recommendation of `MAXN_gpu1300_emccap2133` at d=2 (355 J)
+  came from a power table measured over **1.5–3 s windows** (`--iters 15`), which understates fast
+  states by 1.82x and slow ones by only 1.16x — a non-uniform bias toward exactly the state it
+  picked. On 25 s steady-state windows (`bench/run_rail_grid.sh`) busy power spans 16.1–50.5 W, a
+  **3.1x range, not a plateau**, and the optimum moves to d=4. Addendum 2's sensitivity row
+  predicted this at ~1.8x; the measured factor is 1.82x.
+
+  **The exchange rate, which prices every hardware knob.** Success is **flat from d=2 to d=4**
+  (paired McNemar p=1.0 on both links, n=50 shared initial states), so the first ~200 ms of latency
+  is genuinely free. Past the knee it is not: d=4 → d=8 is 74% → 52% (p=0.0074) and d=4 → d=10 is
+  74% → 44% (p=0.0001). Priced in `E_succ` from the d=2 anchor: +50 ms **+5.8%**, +100 ms **+5.8%**,
+  +200 ms **+63.0%**.
+
+  **The screening rule (2026-12-02, supersedes the "~100 ms" phrasing): a hardware knob is worth
+  measuring only if it costs ZERO delay steps.** One step from d=4 raises the arm-only `E_succ`
+  floor — the cost no power knob can recover — from **266 J to 370 J**, already above the 360 J
+  reference, against a total SoC budget of ~48 J per successful episode. Solving for the busy power
+  a d=6/7/8 state would need to tie returns *below the 7.06 W measured idle floor* even with the arm
+  excluded. **There is no power saving on this board that buys back one delay step.** d=2 → d=4 is
+  free only because success is flat there (paired p=1.0); that was never a licence to spend into the
+  decline. Regenerate with `python3 analysis/e_succ_frontier.py`.
+
+  **H4 is resolved as of 2026-12-02.** Mikul's paired `E_succ`: 408 (d=4) 96 J [69-136] vs 306 (d=5)
+  135 J [93-200], ratio **1.40x [1.07, 1.90]** — the interval excludes 1.0. It pools the resolved
+  energy difference with the borderline success difference, so it has more power than the
+  success-only McNemar (7-1 discordant, p=0.0703), which should still be reported as the
+  conservative component. Agrees with this repo's independent SoC-only 94.7 J for `MAXN_gpu408`.
+
+  **H4's 41% misranking is the project's headline and TWO things it needs are unsettled.** It
+  requires watts-tuning to pick `MAXN_gpu306` (d=5, 62%) where `E_succ`-tuning picks d=4 (74%).
+  (a) That success gap is **not statistically resolved**: paired exact McNemar on the 50 shared
+  initial states is 7-1 discordant, **p=0.0703**. Every other link in the curve is resolved — flat
+  d=2..4 (p=1.0) and d=4 beats d>=8 (p<=0.0074) — but this is the one the headline needs. n~100
+  would settle it (~2 h of sim). (b) `MAXN_gpu306` has **no steady-state power measurement**; its
+  ~509 J comes from scaling the short-window figure by 1.15x, and retraction-by-inherited-scaling is
+  exactly what just happened once. Both are step 1 and step 2 in the new checkpoint.
+
+  **Notability caveat, 2026-12-01.** [ActTune](https://arxiv.org/abs/2610.08444) defines energy per
+  success identically (total GPU energy including failures / successes), adapts GPU frequency and
+  power cap **per inference call**, evaluates on **LIBERO**, and reports up to 76.8%. The original
+  framing is largely scooped. What remains unclaimed sits in its blind spots: it runs on an RTX
+  A6000 with the **memory clock fixed**, measures **no actuator energy**, and reports **no
+  success-vs-delay curve and no switching cost**. See the checkpoint's literature audit.
+
+  **Current order of work is the ordered plan in
+  [`docs/checkpoint_2026-12-01.md`](docs/checkpoint_2026-12-01.md)**, with pre-stated gates: (1)
+  n=100 at d=4/d=5 to settle the headline, ~2 h sim; (2) `MAXN_gpu306` on a 25 s window, ~5 min
+  board; (3) replicate the four re-measured states x3; (4) a second LIBERO suite; (5) the
+  sleep-vs-spin check; (6) the EMC knee at 1600/1331/1066 via `/sys/kernel/nvpmodel_clk_cap/emc`;
+  (7) the INA260 rig.
+
+  **Closed, do not re-open:** every CPU knob (clock, governor, cores-online, power gating — the rail
+  is 17.1 W capable but inference uses 11% of it and idle is 1.5%, so C7/CC7 already collects the
+  gain); delay-tolerance knobs past d=10 (RTC guidance, 5 cells at d=14/20, all 0/10); resolution,
+  cameras and VLM depth (0/10 each **at d=0**); per-phase power switching (441-1359 ms stabilisation
+  against 230-250 ms phases); and `bench/emc_probe.sh`, which wrote to the wrong sysfs node and is
+  why the overnight EMC cap never applied.
 
 **The policy changes too.** Sim runs `HuggingFaceVLA/smolvla_libero` (SmolVLA fine-tuned on
 LIBERO), not a diffusion policy. K survives the change — it becomes `num_steps`, the flow-matching

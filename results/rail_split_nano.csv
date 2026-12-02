@@ -1,0 +1,13 @@
+ts,board,tag,phase,rail,mean_mw,sd_mw,n,share_pct,delta_mw,gpu_hz,emc_live_mhz,pmode,temp_c,load_cmd,note
+20261201_232718,orin_nano,nano_cpuonly_MAXN_SUPER,idle,VDD_IN,4552.0,15.4,40,69.6,5296.0,306,unreadable(PermissionError),2,48.035525,python3 /tmp/cpu_load.py,"CPU-only load, 6 cores, no GPU: bounds the CPU knobs"
+20261201_232718,orin_nano,nano_cpuonly_MAXN_SUPER,busy,VDD_IN,9848.0,0.0,40,69.6,5296.0,306,unreadable(PermissionError),2,53.72155,python3 /tmp/cpu_load.py,"CPU-only load, 6 cores, no GPU: bounds the CPU knobs"
+20261201_232718,orin_nano,nano_cpuonly_MAXN_SUPER,idle,VDD_SOC,1471.0,12.2,40,22.49,-8.0,306,unreadable(PermissionError),2,48.035525,python3 /tmp/cpu_load.py,"CPU-only load, 6 cores, no GPU: bounds the CPU knobs"
+20261201_232718,orin_nano,nano_cpuonly_MAXN_SUPER,busy,VDD_SOC,1463.0,0.0,40,22.49,-8.0,306,unreadable(PermissionError),2,53.72155,python3 /tmp/cpu_load.py,"CPU-only load, 6 cores, no GPU: bounds the CPU knobs"
+20261201_232718,orin_nano,nano_cpuonly_MAXN_SUPER,idle,VDD_CPU_GPU_CV,517.4,0.5,40,7.91,5189.6,306,unreadable(PermissionError),2,48.035525,python3 /tmp/cpu_load.py,"CPU-only load, 6 cores, no GPU: bounds the CPU knobs"
+20261201_232718,orin_nano,nano_cpuonly_MAXN_SUPER,busy,VDD_CPU_GPU_CV,5707.0,0.0,40,7.91,5189.6,306,unreadable(PermissionError),2,53.72155,python3 /tmp/cpu_load.py,"CPU-only load, 6 cores, no GPU: bounds the CPU knobs"
+20261201_232906,orin_nano,nano_cpuonly_5core,idle,VDD_IN,4586.3,7.3,30,69.66,4485.7,306,unreadable(PermissionError),2,49.844433333333335,python3 /tmp/cpu_load.py,"CPU-only, 5 of 6 cores so the sampler is not starved"
+20261201_232906,orin_nano,nano_cpuonly_5core,busy,VDD_IN,9072.0,19.2,39,69.66,4485.7,306,unreadable(PermissionError),2,54.00038461538461,python3 /tmp/cpu_load.py,"CPU-only, 5 of 6 cores so the sampler is not starved"
+20261201_232906,orin_nano,nano_cpuonly_5core,idle,VDD_SOC,1475.0,0.0,30,22.4,-11.0,306,unreadable(PermissionError),2,49.844433333333335,python3 /tmp/cpu_load.py,"CPU-only, 5 of 6 cores so the sampler is not starved"
+20261201_232906,orin_nano,nano_cpuonly_5core,busy,VDD_SOC,1464.0,6.2,39,22.4,-11.0,306,unreadable(PermissionError),2,54.00038461538461,python3 /tmp/cpu_load.py,"CPU-only, 5 of 6 cores so the sampler is not starved"
+20261201_232906,orin_nano,nano_cpuonly_5core,idle,VDD_CPU_GPU_CV,522.3,13.8,30,7.93,4405.7,306,unreadable(PermissionError),2,49.844433333333335,python3 /tmp/cpu_load.py,"CPU-only, 5 of 6 cores so the sampler is not starved"
+20261201_232906,orin_nano,nano_cpuonly_5core,busy,VDD_CPU_GPU_CV,4928.0,0.0,39,7.93,4405.7,306,unreadable(PermissionError),2,54.00038461538461,python3 /tmp/cpu_load.py,"CPU-only, 5 of 6 cores so the sampler is not starved"
