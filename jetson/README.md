@@ -35,6 +35,33 @@ does the dataset uploads) is untouched, but restore with
 differ in API (`torch_dtype=` vs `dtype=` on `from_pretrained`), so any script meant to run on both
 has to handle it.
 
+## Changes made to the Nano env (`/data/venvs/loopwatt`) on 2026-12-01
+
+The sudo prereqs in `setup_lw310_nano.sh` were already done: cuDSS 0.7.1 is in
+`/usr/local/cuda/lib64`, `/data` is the 916 GB NVMe, `/data/lerobot` is cloned, and the env has
+**torch 2.11.0 with CUDA**. Only two additions were needed for `bench/smolvlm_prefix_bench.py`:
+
+```bash
+/data/venvs/loopwatt/bin/pip install --no-cache-dir -c /data/venvs/loopwatt/constraints.txt \
+  "transformers>=4.50,<4.56" num2words pillow
+/data/venvs/loopwatt/bin/pip install --no-cache-dir --ignore-installed \
+  -c /data/venvs/loopwatt/constraints.txt "scipy>=1.13"
+```
+
+`transformers` is pinned to the same 4.55.4 as the AGX so the two boards measure the same model
+code, even though the Nano's torch could take a newer one.
+
+**The scipy line is not optional, and the reason is worth knowing.** The env was created with
+`--system-site-packages` (so JetPack's TensorRT bindings are visible), which also exposes the
+system `scipy 1.8.0` from `/usr/lib/python3/dist-packages`. That version does `from numpy import Inf`,
+removed in numpy 2, and the env has numpy 2.2.6 — so importing `transformers` dies inside
+`transformers.loss.loss_utils`. A plain `pip install scipy` reports "already satisfied" because it
+sees the system one; `--ignore-installed` is what forces a copy into the venv where it shadows it.
+
+Same `huggingface_hub` downgrade as the AGX (to 0.36.2, capped by transformers 4.55), and here it
+also warns that `datasets 5.2.0` wants >=1.31.0. Nothing in `bench/` uses it; restore with
+`pip install "huggingface_hub==1.33.0"` if a dataset script breaks.
+
 ## What `lerobot_py310.patch` changes
 The patch changes syntax and imports only. **No model code changes**, so the Diffusion Policy and ACT
 networks match what `lerobot-train` builds.

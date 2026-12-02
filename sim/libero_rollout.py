@@ -48,6 +48,7 @@ RES = 256   # the checkpoint's declared input size
 
 FIELDS = ["run_id", "device", "suite", "task_id", "episode", "init_state", "seed", "k", "ta",
           "res", "cameras", "vlm_layers", "rtc", "rtc_sched", "rtc_weight",
+          "phase_hi", "dose", "d_lo", "d_hi", "phase_steps", "chunk_d", "e_act_by_phase",
           "async_mode", "delay_ms", "d", "mean_staleness",
           "success", "steps", "n_infer", "stall_steps", "lat_med_ms", "lat_p99_ms",
           "e_mech_j", "e_brake_j", "s_tau2", "t_active_s", "e_actuator_j", "servo_spec",
@@ -204,8 +205,17 @@ class QueuedPolicy:
         does."""
         return 0
 
-    def act(self, batch):
-        """Returns (action, did_infer, index within the executed chunk)."""
+    def will_infer(self):
+        """Whether the next `act` launches a chunk. The delay in force only matters at a launch --
+        on a warm step the observation is ignored entirely -- so this is the only moment a
+        per-phase delay needs to be decided, and the only moment a dose should be counted."""
+        return self.policy.count_queued_actions() == 0
+
+    def act(self, batch, d=None):
+        """Returns (action, did_infer, index within the executed chunk).
+
+        `d` is accepted and ignored: this actor executes from chunk index 0 regardless of the
+        delay, which is precisely the naive time base. Only RtcPolicy indexes by `d`."""
         fresh = self.policy.count_queued_actions() == 0
         b = {k: v for k, v in self.pre(batch).items() if k not in self.drop}
         with torch.inference_mode():
@@ -253,6 +263,9 @@ class RtcPolicy(QueuedPolicy):
         self.prev = None          # previous chunk, model space, index 0 = its launch step
         self.queue = []
 
+    def will_infer(self):
+        return not self.queue
+
     def warmup_hold(self):
         """`d` steps, because at t=0 no chunk exists yet.
 
@@ -263,20 +276,28 @@ class RtcPolicy(QueuedPolicy):
         also what a real arm does at startup."""
         return self.d
 
-    def act(self, batch):
+    def act(self, batch, d=None):
+        """`d` may vary between chunks: the delay in force when a chunk is LAUNCHED is what sets
+        its offset, so a per-phase delay changes the offset of the chunks launched in that phase
+        and nothing else. Chunks already in flight keep the offset they were computed with."""
         fresh = not self.queue
         if fresh:
+            d = self.d if d is None else int(d)
+            if d + self.ta > int(self.policy.config.chunk_size):
+                raise SystemExit(f"RTC needs d + T_a <= chunk_size: {d} + {self.ta} > "
+                                 f"{self.policy.config.chunk_size}")
+            self.d_last = d
             b = {k: v for k, v in self.pre(batch).items() if k not in self.drop}
             prefix = None if self.prev is None else self.prev[:, self.ta:]
             with torch.no_grad():
                 chunk = self.policy.predict_action_chunk(
-                    b, inference_delay=self.d, prev_chunk_left_over=prefix,
+                    b, inference_delay=d, prev_chunk_left_over=prefix,
                     execution_horizon=self.ta)
             # The postprocessor is documented upstream as free to modify its argument in place,
             # and `prev` has to survive in model space to be next chunk's RTC prefix, so the
             # queue gets clones rather than views into it.
             self.prev = chunk.detach()
-            window = self.prev[:, self.d:self.d + self.ta].transpose(0, 1)
+            window = self.prev[:, d:d + self.ta].transpose(0, 1)
             self.queue = [row.clone() for row in window]
         idx = self.ta - len(self.queue)
         return self.post(self.queue.pop(0)), fresh, idx
@@ -294,8 +315,22 @@ def frame_of(obs):
     return np.concatenate(tiles, axis=1) if tiles else None
 
 
+def stale_obs(buf, d):
+    """The observation `d` control steps old, or the oldest we have while the line fills."""
+    return buf[-(d + 1)] if len(buf) > d else buf[0]
+
+
+def phase_now(env, labeler):
+    """Current task phase from ground-truth sim state.
+
+    `_get_observations()` with its default `force_update=False` reads robosuite's cached
+    observables rather than re-rendering, so this costs a dict build and not a render pass. The
+    raw observation is not kept by LiberoEnv.step, which is why it is re-read here."""
+    return labeler(env._get_observations())
+
+
 def run_episode(env, actor, task_text, max_steps, device, dt, d,
-                frames=None, seed=None):
+                frames=None, seed=None, delay_for=None, d_max=None):
     """One episode under the asynchronous splice model.
 
     ASYNC EXECUTION, STATED EXACTLY. On the real arm the policy computes chunk n+1 while the arm
@@ -325,9 +360,26 @@ def run_episode(env, actor, task_text, max_steps, device, dt, d,
     inner_idx = joint_indexes(env._env)
     acc = ActuatorEnergy(dt)
 
-    # Delay line: obs_buf[0] is the observation d steps ago once it has filled.
-    obs_buf = collections.deque([obs], maxlen=max(1, d + 1))
-    stall_per_chunk = max(0, d - actor.ta)
+    # Delay line, long enough for the largest delay any phase will ask for. Indexed from the
+    # NEWEST end, because with a per-phase delay the depth we read at changes step to step.
+    obs_buf = collections.deque([obs], maxlen=max(1, (d_max if d_max is not None else d) + 1))
+    phase_steps = collections.Counter()
+    chunk_d = collections.Counter()
+    # Phases are labelled on EVERY run now, because per-phase actuator energy wants them even
+    # when the delay is uniform. A task whose scene has no container-like target cannot be
+    # labelled; that degrades to unlabelled energy rather than failing the rollout.
+    labeler, raw_env, ph = None, None, ""
+    try:
+        from phases import PhaseLabeler, inner, keys_for
+        raw_env = inner(env._env)
+        labeler = PhaseLabeler(*keys_for(raw_env))
+    except SystemExit as e:
+        if delay_for is not None:
+            raise
+        print(f"       phases unavailable ({e}); energy will not be split by phase")
+    d_now = d if delay_for is None else delay_for("reach")
+    d_chunk = d_now
+    stall_per_chunk = max(0, d_now - actor.ta)
 
     lat, success, steps, stalls, stale_sum, n_act = [], False, 0, 0, 0, 0
     last_gripper = -1.0
@@ -335,27 +387,36 @@ def run_episode(env, actor, task_text, max_steps, device, dt, d,
     # Hold until the first chunk exists. `get_libero_dummy_action()`'s [0,...,0,-1] is the
     # reference no-op: zero EE delta with the gripper open. Counted as stall steps, not as
     # policy steps, the same way mid-episode stalls are.
-    for _ in range(actor.warmup_hold()):
+    # The first chunk is launched in whatever phase the episode starts in, which is always reach.
+    for _ in range(min(actor.warmup_hold(), d_now) if delay_for else actor.warmup_hold()):
         hold = np.array([0, 0, 0, 0, 0, 0, -1.0], dtype=np.float32)
         obs, _, terminated, _, info = env.step(hold)
         obs_buf.append(obs)
         tau, qvel = read_tau_qvel(env._env, inner_idx)
-        acc.add(tau, qvel, phase="", stalled=True)
+        acc.add(tau, qvel, phase="reach" if labeler is not None else "", stalled=True)
         stalls += 1
         if frames is not None:
             frames.append(frame_of(obs))
         if terminated:
-            return bool(info.get("is_success", False)), 0, lat, stalls, acc, len(inner_idx), 0.0
+            return (bool(info.get("is_success", False)), 0, lat, stalls, acc, len(inner_idx),
+                    0.0, phase_steps, chunk_d)      # per-phase energy read off `acc` by caller
 
     for steps in range(1, max_steps + 1):
+        if labeler is not None:
+            ph = phase_now(raw_env, labeler)
+            phase_steps[ph] += 1
+        if delay_for is not None and actor.will_infer():
+            d_now = delay_for(ph)
         t0 = time.perf_counter()
-        action, fresh, idx = actor.act(to_batch(obs_buf[0], task_text))
+        action, fresh, idx = actor.act(to_batch(stale_obs(obs_buf, d_now), task_text), d_now)
         sync(device)
         if fresh:
             lat.append((time.perf_counter() - t0) * 1000.0)
-
-        # Staleness actually paid by this action: d plus its index within the chunk.
-        stale_sum += d + idx
+            stall_per_chunk = max(0, d_now - actor.ta)
+            d_chunk = d_now           # the delay this chunk was launched under
+            chunk_d[d_now] += 1
+        # Staleness actually paid by this action: the launch delay plus its index in the chunk.
+        stale_sum += d_chunk + idx
         n_act += 1
 
         a = action.squeeze(0).cpu().numpy()
@@ -363,7 +424,7 @@ def run_episode(env, actor, task_text, max_steps, device, dt, d,
         obs, _, terminated, _, info = env.step(a)
         obs_buf.append(obs)
         tau, qvel = read_tau_qvel(env._env, inner_idx)
-        acc.add(tau, qvel, phase="", stalled=False)
+        acc.add(tau, qvel, phase=ph, stalled=False)
         if frames is not None:
             frames.append(frame_of(obs))
 
@@ -377,7 +438,7 @@ def run_episode(env, actor, task_text, max_steps, device, dt, d,
                 obs, _, terminated, _, info = env.step(hold)
                 obs_buf.append(obs)
                 tau, qvel = read_tau_qvel(env._env, inner_idx)
-                acc.add(tau, qvel, phase="", stalled=True)
+                acc.add(tau, qvel, phase=ph, stalled=True)
                 stalls += 1
                 if frames is not None:
                     frames.append(frame_of(obs))
@@ -387,7 +448,7 @@ def run_episode(env, actor, task_text, max_steps, device, dt, d,
                 success = bool(info.get("is_success", False))
                 break
     mean_stale = stale_sum / max(n_act, 1)
-    return success, steps, lat, stalls, acc, len(inner_idx), mean_stale
+    return (success, steps, lat, stalls, acc, len(inner_idx), mean_stale, phase_steps, chunk_d)
 
 
 def measure_latency_ms(actor, suite, a, max_steps):
@@ -460,6 +521,19 @@ def main():
                    help="truncate the VLM and the action expert to their first N layers (0 = all "
                         "16). Early exit without the multi-exit training DeeR-VLA needs, and the "
                         "only knob here that scales both the prefix and the per-step expert.")
+    p.add_argument("--phase-hi", default=None,
+                   help="inject the HIGH delay only during this task phase (reach/grasp/transport/"
+                        "place/release/retreat), the low one elsewhere. 'all' means high "
+                        "everywhere and 'none' means low everywhere -- the two uniform controls. "
+                        "Needs --d-lo and --d-hi in MILLISECONDS. This is the test of H1's phase "
+                        "clause: if some phases tolerate delay and others do not, a phase-aware "
+                        "controller has something to do.")
+    p.add_argument("--dose", type=int, default=0,
+                   help="cap the HIGH delay at this many chunk launches inside the phase (0 = no "
+                        "cap, the whole phase). A fixed dose is what makes phases of very "
+                        "different duration comparable.")
+    p.add_argument("--d-lo", type=float, default=100.0, help="low delay, ms")
+    p.add_argument("--d-hi", type=float, default=700.0, help="high delay, ms")
     p.add_argument("--video-dir", default=None,
                    help="write an mp4 per recorded episode here; shows exactly the frames the "
                         "policy was given, both cameras side by side")
@@ -502,6 +576,48 @@ def main():
         print(f"async: L={delay_ms:.1f} ms -> d={d} steps (dt={dt * 1000:.1f} ms); "
               f"stall/chunk = max(0, d - T_a) = {max(0, d - a.ta)}")
 
+    class DelayPlan:
+        r"""`hi` for at most `dose` chunks launched inside `phase`, `lo` otherwise.
+
+        Without a dose the comparison is unfair in a way that is partly circular: a high delay
+        during reach prevents the grasp, so the episode never leaves reach and accumulates 28
+        chunks of it, while place only ever sees 1.6. Worse, grasp (4.6 steps) and transport (5.0)
+        are shorter than one 10-step chunk, so most episodes never launch a chunk inside them at
+        all and their 9/10 means "barely tested", not "tolerant". A fixed dose makes every phase
+        pay the same number of stale chunks, which is what isolates per-chunk sensitivity from
+        exposure."""
+
+        def __init__(self, phase, lo, hi, dose):
+            self.phase, self.lo, self.hi, self.dose = phase, lo, hi, dose
+            self.used = 0
+
+        def reset(self):
+            self.used = 0
+
+        def __call__(self, ph):
+            if self.phase == "all":
+                return self.hi
+            if self.phase == "none":
+                return self.lo
+            if ph == self.phase and (not self.dose or self.used < self.dose):
+                self.used += 1
+                return self.hi
+            return self.lo
+
+    # Per-phase delay. d_lo/d_hi are converted once, here, so the step loop only ever sees steps.
+    delay_for, d_max = None, d
+    if a.phase_hi is not None:
+        from phases import PHASES
+        if a.phase_hi not in PHASES + ["all", "none"]:
+            raise SystemExit(f"--phase-hi must be one of {PHASES + ['all', 'none']}")
+        lo = int(math.ceil(a.d_lo / (dt * 1000.0)))
+        hi = int(math.ceil(a.d_hi / (dt * 1000.0)))
+        d_max = max(lo, hi)
+        delay_for = DelayPlan(a.phase_hi, lo, hi, a.dose)
+        d = hi                          # the row's headline d; mean_staleness carries the realised one
+        print(f"phase delay: d={hi} ({a.d_hi:.0f} ms) during '{a.phase_hi}', "
+              f"d={lo} ({a.d_lo:.0f} ms) elsewhere")
+
     actor = (RtcPolicy(policy, pre, post, a.ta, d, drop) if rtc
              else QueuedPolicy(policy, pre, post, a.ta, drop))
     if rtc and d == 0:
@@ -531,9 +647,11 @@ def main():
         t0 = time.time()
         frames = [] if (a.video_dir and ep < a.video_episodes) else None
         ep_seed = None if a.seed is None else a.seed + ep
-        ok, steps, lat, stalls, acc, n_j, mean_stale = run_episode(
+        if delay_for is not None:
+            delay_for.reset()           # the dose is per episode, not per run
+        ok, steps, lat, stalls, acc, n_j, mean_stale, ph_steps, ch_d = run_episode(
             env, actor, task.language, max_steps, a.device, dt, d,
-            frames=frames, seed=ep_seed)
+            frames=frames, seed=ep_seed, delay_for=delay_for, d_max=d_max)
         n_ok += ok
         row = dict(run_id=run_id, device=a.device, suite=a.suite, task_id=a.task_id,
                    episode=ep, init_state=ep, seed="" if ep_seed is None else ep_seed,
@@ -541,6 +659,15 @@ def main():
                    cameras=a.cameras, vlm_layers=a.vlm_layers or 16, rtc=a.rtc,
                    rtc_sched=(a.rtc_schedule or "LINEAR") if rtc else "",
                    rtc_weight=a.rtc_weight if rtc else "",
+                   phase_hi=a.phase_hi or "", dose="" if a.phase_hi is None else a.dose,
+                   d_lo="" if a.phase_hi is None else a.d_lo,
+                   d_hi="" if a.phase_hi is None else a.d_hi,
+                   phase_steps="|".join(f"{k}:{v}" for k, v in sorted(ph_steps.items())),
+                   chunk_d="|".join(f"{k}:{v}" for k, v in sorted(ch_d.items())),
+                   e_act_by_phase="|".join(
+                       f"{k}:{e:.2f}:{s:.2f}:{st}:{s2:.1f}:{em:.2f}"
+                       for k, (e, s, st, s2, em)
+                       in sorted(acc.phase_energy(spec=DEFAULT_SPEC, n_joints=n_j).items())),
                    async_mode=a.async_delay, delay_ms=round(delay_ms, 1), d=d,
                    mean_staleness=round(mean_stale, 2), success=int(ok), steps=steps,
                    n_infer=len(lat), stall_steps=stalls,
@@ -559,7 +686,8 @@ def main():
             iio.imwrite(vd / name, np.stack(frames), fps=20, codec="libx264")
             print(f"       video -> {vd / name}  ({len(frames)} frames)")
         env.close()
-        print(f"  ep {ep:<3} {'OK ' if ok else 'fail'} steps={steps:<4} infer={len(lat):<4} "
+        print(f"  ep {ep:<3} {'OK ' if ok else 'fail'} steps={steps:<4} "
+              f"{('chunks@d=' + row['chunk_d'] + ' ') if ch_d else ''}infer={len(lat):<4} "
               f"stall={stalls:<4} stale={mean_stale:5.1f} L_med={np.median(lat):6.1f} ms  "
               f"E_act={row['e_actuator_j']:7.1f} J  {time.time() - t0:5.1f}s")
 
