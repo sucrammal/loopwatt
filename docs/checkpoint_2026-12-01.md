@@ -652,3 +652,201 @@ longer, failure-heavy episodes at d=5 more expensive. Under ActTune's scope the 
 assume. It also reframes **ActTune's own 76.8%**: that headline is computed on a numerator which
 excludes the rail that is 59% of our idle floor, so the same intervention measured at board level
 would show a smaller percentage.
+
+---
+
+## Addendum 3, 2026-12-02: knob verification round 1 — one result, one void, one artifact
+
+`bench/verify_knobs.sh` on the AGX. Board restored cleanly afterwards (MAXN, GPU 306–1300.5 MHz
+unpinned, EMC cap 3199, 12/12 cores, `nvfancontrol` active — all verified by readback).
+`results/knob_verify.csv`.
+
+### Result: the GPU wait, if it spins, costs 551 mW — and fixing it is latency-free
+
+A duty-cycle loop (≈100 ms of GPU work, then a 400 ms wait) with the wait implemented two ways:
+
+| | `VDD_CPU_CV` busy | sd | `VDD_GPU_SOC` | module |
+|---|---|---|---|---|
+| wait = `time.sleep()` | 258 mW | 131.9 | 28292 mW | 34405 mW |
+| wait = busy-wait | **809 mW** | 120.9 | 29184 mW | 35891 mW |
+
+**Delta +551 mW on the CPU rail, ~4.4× the sample sd. The pre-stated gate was >200 mW: it passes.**
+Module-level delta is +1486 mW.
+
+This is the only CPU-side knob the screening rule could not kill in advance, because it costs zero
+latency. At the operating point (d=4, L=184 ms of a 500 ms chunk) the board waits 63% of the time,
+so a spinning wait would cost ≈0.35 W on average — about 3.4% of the 10.4 W chunk-average, or ~1% of
+`E_succ`. Small, but free, and it is the same order as the entire CPU rail's ceiling, which is
+consistent.
+
+**What this does NOT establish: that the real SmolVLA loop spins.** The experiment prices the defect;
+it does not detect it. The next step is to check whether lerobot's / torch's CUDA synchronisation
+busy-waits at the operating point. Until then this is a *conditional* finding.
+
+### Void: every EMC latency and busy-power cell
+
+**My bug.** `verify_knobs.sh` took `/tmp/lw_gpu.lock` and then launched
+`smolvlm_prefix_bench.py`, which takes the same lock — so the bench died immediately and every
+"busy" window measured an idle board: `VDD_GPU_SOC` 2299 mW against 2668 mW at idle, busy n=2,
+`/tmp/kv_prefix.csv` never created. I had documented this exact hazard for `run_rail_grid.sh`
+two days earlier and then wrote it into the next script.
+
+The live-clock sampler failed independently: it ran 20 s starting *before* `rail_split.py`'s 12 s
+idle phase, so it sampled idle plus model-loading and reported **204 MHz — the idle minimum — for
+every cap including uncapped**. At idle the EMC clock sits at its minimum whatever the cap, which is
+precisely why a cap cannot be verified without loading the board. No cap was verified as applied.
+
+### Unexpected and suggestive: the cap's saving appears to be on IDLE power
+
+The idle windows were valid (n=14, sd 42–52 mW), and they show something the frontier never looked
+for:
+
+| cap | idle module power |
+|---|---|
+| **3199 (uncapped)** | **7051.7 mW** |
+| 2133 | 6382.0 mW |
+| 1600 | 6353.4 mW |
+| 1331 | 6353.4 mW |
+| 1066 | 6367.7 mW |
+
+A ~690 mW gap at roughly **13× the scatter**, and it **matches the v1 hand-run's 0.68 W** — two
+independent observations agreeing. Two further things stand out: the saving **saturates immediately
+at 2133** (the four capped cells span 29 mW, half the sd), so there is no knee to find below it; and
+the effect is on the **idle floor**, not on busy power, which is where the frontier was looking.
+0.69 W is 9.8% of the 7.05 W idle floor, and idle is ~37–49% of chunk energy.
+
+**Confounded, though:** the uncapped cell ran **first**, immediately after
+`set_power_state.sh 0 max`. Warm-up is a live alternative explanation. The four capped cells being
+flat argues against a cooling gradient (cooling would decline monotonically across them) but does
+not settle it. Round 2 brackets the uncapped cell first *and* last.
+
+### Artifact: the core-offlining cells measure nothing
+
+`VDD_CPU_CV` read exactly **0.0 mW (sd 0.0, n=14)** at 8, 4 and 2 cores online, against **242.0 mW**
+at 12 — and the rail reports normally again now the cores are back (969 mW). **Offlining cores makes
+`tegrastats` stop reporting that rail.** The module total then fell by precisely the missing amount
+(7272 → 7016 mW ≈ 242 mW), which reads like a saving and is not one.
+
+The gate (>50 mW drop in idle `VDD_CPU_CV`) **cannot be evaluated from this run.** Round 2 reads the
+INA3221 shunts directly — `in2_input` × `curr2_input` off
+`/sys/bus/i2c/drivers/ina3221/1-0040/hwmon/hwmon1` — which is immune to it, and which cross-checks
+against `tegrastats` to within a few mW when both work.
+
+---
+
+## Addendum 4, 2026-12-02: knob verification round 2 — the EMC cap is real; core offlining is below the instrument floor
+
+`bench/verify_knobs2.sh`, `results/knob_verify2.csv`. Board restored and verified by readback (MAXN,
+GPU 306–1300.5 unpinned, EMC cap 3199, 12/12 cores, `nvfancontrol` active).
+
+### The EMC cap is a real idle-power saving, and the bracket proves it is not thermal
+
+Idle power in **run order**, so the two uncapped brackets stay separate (keying by tag would average
+them and destroy the comparison):
+
+| # | cap | `VDD_GPU_SOC` | `VIN_SYS_5V0` | `VDD_CPU_CV` | module |
+|---|---|---|---|---|---|
+| 1 | 3199 (uncapped) | 2676.2 | 4133.3 | 242.6 | **7052.1** |
+| 2 | 2133 | 2184.5 | 3926.3 | 242.9 | 6353.7 |
+| 3 | 1066 | 2184.5 | 3922.9 | 242.9 | 6350.3 |
+| 4 | 3199 (uncapped) | 2668.2 | 4113.2 | 242.6 | **7024.0** |
+
+n=30 per cell, read straight off the INA3221 shunts.
+
+- **Uncapped bracket drift: 28.1 mW** against a pre-stated gate of <300 mW. **The run is not
+  thermally dominated** — which is what round 1 could not establish.
+- **Capped cells sit 670.3 mW below the worse uncapped bracket**, gate >300 mW. **PASS.**
+- This independently confirms the v1 hand-run's 0.68 W, now with the confound removed.
+
+**Where it comes from:** `VDD_GPU_SOC` −491.7 mW (73%, the memory controller lives there) and
+`VIN_SYS_5V0` −207.0 mW (31%, DRAM PHY and board). `VDD_CPU_CV` does not move (+0.3 mW), as expected.
+
+**What it costs:** prefix latency 186.1 ms uncapped (IQR 0.9) against 194.2–194.9 ms for every cap
+(IQR 0.4–0.5). **+8.6 ms, roughly 10–20× the IQR, resolved.** At the operating point
+(`MODE_50W_gpu408`, L=184.4 ms, the d=4 boundary at 200 ms) +8.6 ms leaves **d unchanged at 4**, so
+it passes the screening rule: **this knob costs zero delay steps.**
+
+**What it is worth:** 0.670 W over the 63% of each chunk the board spends idle = 0.211 J of a 5.204 J
+chunk, **−4.1% of SoC energy, ≈−0.8% of full `E_succ`**. Small, free, measured, and **the first
+positive hardware result in the project.** Caveat: part 1 measured **idle only** — whether the cap
+also lowers *busy* power is unmeasured (round 1's busy windows were void), so 4.1% is a lower bound.
+
+**It saturates completely at 2133.** 2133 and 1066 differ by 3.4 mW at module level and their
+`VDD_GPU_SOC` readings are *identical* (2184.5 both), and all four caps give the same latency to
+within 0.7 ms. Two readings are consistent with that: either nothing below 2133 has further effect,
+or **caps below 2133 are silently clamped to 2133.** The second is far more likely — a 2× bandwidth
+cut producing zero change in either latency or power is implausible for a memory-bound prefix, and
+the feasibility data's `emccap665` *did* move latency (146.0 ms). **We cannot separate them**, because
+the live-clock read that would is exactly what the sampler bug cost: every cap printed `? MHz`
+because the sampler wrote its file only after a loop that gets killed when the bench exits. Fixed
+(it now checkpoints every iteration), and `tegrastats` does **not** expose `EMC_FREQ` on this board,
+so that read needs root debugfs.
+
+**Practically it does not matter:** 2133 is free and nothing below it helps, so the knee hunt is
+over. Take 2133 and stop. The remaining question is only whether the cap also helps at
+`MODE_50W_gpu408` specifically — part 1 ran at MAXN/max, and `set_power_state.sh`'s own table says
+MODE_15W already caps EMC to 2133 while MODE_50W does not.
+
+### Core offlining is closed, and for a better reason than the ceiling argument
+
+Reading the shunts directly did **not** fix round 1's zeros — and the reason is the instrument:
+
+```
+INA3221 current readings are quantised to 20 mA (observed: 100, 80, 80, 40, 20, 20 mA)
+at 12.12 V, one LSB = 242 mW
+
+  cores12    242.6 mW = 1.00 LSB
+  cores8       8.1 mW = 0.03 LSB
+  cores4       0.0 mW = 0.00 LSB
+  cores2       0.0 mW = 0.00 LSB
+```
+
+**Idle CPU power sits at exactly one LSB.** Offlining pushes it below the resolution floor, so the
+instrument reports zero — round 1's "artifact" was not a `tegrastats` bug but the shunt's quantum,
+and reading hwmon directly inherits it.
+
+This closes the gate differently and more strongly than before. The gate was ">50 mW drop", and
+**50 mW is a fifth of the smallest quantity this instrument can see.** But the same fact bounds the
+knob: the entire idle CPU rail is ≤1 LSB, so the true saving lies in **[0, 242] mW**, which is
+0.0765 J of a 5.204 J chunk — **≤1.5% of SoC energy, ≈0.4% of `E_succ`.** Unmeasurable here and
+bounded below the threshold of interest. **Core offlining is closed on the bound, not on a
+measurement, and no better instrument would change the decision.**
+
+**Correction to Addendum 3 and to the per-rail table:** the AGX's idle `VDD_CPU_CV` of "242 mW"
+should everywhere be read as **"≤1 LSB (242 mW)"**. The true value is somewhere in
+[121, 363] mW. The C7/CC7 argument is unaffected and in fact strengthened — idle CPU power is at or
+below what the board can measure — but the figure must not be quoted as a precise 242 mW, and the
+"1.5% of a 17.1 W capability" claim inherits the same one-quantum uncertainty.
+
+### Correction to the core-offlining table above: those cells are threshold crossings, not levels
+
+The per-cell numbers (242.6 / 8.1 / 0.0 / 0.0 mW) invite the reading that offlining 12→8 cores saves
+~234 mW. **It does not, and the `sd` column proves it.** Every sample on that rail can only be 0 or
+242 mW, so a cell's mean fixes how many of its 30 samples read one LSB:
+
+| cell | mean | sd observed | samples at 1 LSB | sd predicted |
+|---|---|---|---|---|
+| cores12 | 242.6 | 0.0 | **30 of 30** | 0.0 |
+| cores8 | 8.1 | 44.3 | **1 of 30** | 44.3 |
+| cores4 | 0.0 | 0.0 | 0 of 30 | 0.0 |
+| cores2 | 0.0 | 0.0 | 0 of 30 | 0.0 |
+
+Predicted sd matches observed to 0.1 mW, so the reconstruction is exact. The true idle current sits
+on the 10 mA rounding boundary: a reading of 1 LSB means [10, 30) mA, a reading of 0 means < 10 mA.
+**The real 12→8 change is bounded by half an LSB (121 mW) and could be ~2 mW** — slipping from 10.1
+to 9.9 mA flips the reported value by a full 242 mW.
+
+`sd = 0.0` over 30 samples means the rail is **pinned** to one side of a quantum, not that it is
+stable; `sd = 44.3` means it is straddling one. Those two readings together are the signature of
+measuring at the quantum, and should be treated as a measurement failure wherever they appear.
+
+**Part 3 also had no bracket**, and `VDD_GPU_SOC` slid monotonically across its four cells —
+2902.6 → 2862.2 → 2789.4 → 2693.1 mW. Offlining CPU cores cannot lower the GPU rail, so that 209 mW
+slide is drift or cooling, the same confound part 1 bracketed away. Part 3's module totals are
+therefore unreliable too.
+
+**To measure this properly** one would hold a known CPU load (e.g. two cores pinned) during both
+arms so each reading sits several LSBs above zero, then compare core counts at that load. We are not
+going to: the entire idle rail is ≤1 LSB, so the knob's headroom is ≤242 mW ≈ 0.4% of `E_succ`, and
+a better instrument would not change the decision. **Closed on the bound; the individual cell values
+should not be quoted.**

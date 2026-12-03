@@ -191,7 +191,7 @@ can turn?* — with **no, and here is the arithmetic.** The staleness budget is 
 (reach is fatal, place is survivable), so H1's phase clause finally has direct evidence. But per-phase
 power switching cannot pay: a power-mode transition takes **1359 ms** to stabilise while the
 coastable phases last **230-250 ms**, and even the one feasible switch leaves ~1.0% of board power —
-the same figure P2 already rejected. Meanwhile the arm turns out to dominate the SoC **4.1:1** in
+the same figure P2 already rejected. Meanwhile the arm turns out to dominate the SoC **4.1:1** **[SUPERSEDED 2026-12-02: recomputed on steady-state power this is 3.00:1, and 1.26:1 with the quiescent term zeroed. See checkpoint_2026-12-02.md. Do not quote 4.1:1.]** in
 energy per episode, and the arm's energy is governed by whether the attempt succeeds. Raising success
 7/10 -> 9/10 cuts `E_succ` by **22.2%**; the best feasible power saving cuts it by **0.2%**. Accuracy
 is the energy knob, which is the opposite of the premise the proposal was written on.
@@ -210,7 +210,7 @@ guidance schedule), and "the constraint is probably the chunk deadline".
 | **H1** (coupling) | mechanism supported, consequence refuted | **phase clause supported, switching refuted** | The staleness budget *is* phase-dependent — reach 0/10 vs place 6/10 at d=14. But G3 shows the coastable phases are shorter than a power-state transition, so the coupling cannot be exploited at phase granularity |
 | **H2** (savings) | untestable as posed | **refuted on arithmetic, no controller needed** | Best feasible phase-aware saving is 0.083 W = 0.2% of `E_succ`, against a 0.024 W replicate floor. The bootstrap interval would be meaningless at that size |
 | **H3** (no cost to success) | vacuous | **vacuous, and now obviously so** | K=1 with correct async alignment is simultaneously the most accurate and cheapest configuration. There is nothing to trade and so no δ to respect |
-| **H4** (actuator energy) | supported | **supported, and it is now the main result** | Arm:SoC = 4.1:1 per episode (1.8:1 even with the uncalibrated quiescent term zeroed). Per-phase `s_tau2` varies 1.9x and peaks in **place**, not transport as predicted. SoC-only accounting misranks by ~100x |
+| **H4** (actuator energy) | supported | **supported, and it is now the main result** | Arm:SoC = 4.1:1 per episode (1.8:1 with quiescent zeroed). **SUPERSEDED 2026-12-02: 3.00:1 and 1.26:1 on steady-state power.** Per-phase `s_tau2` varies 1.9x and peaks in **place**, not transport as predicted. SoC-only accounting misranks by ~100x |
 
 ## What was measured after the plan was written
 
@@ -298,7 +298,7 @@ the abstract rather than the limitations.
 3. **Nano switch latencies** (needs the board, no sudo required for `t_return` only). The Nano is
    the binding regime and its `τ_sw` is unmeasured; the AGX's must not be assumed to transfer.
 4. **The INA260 rig**, which is now the single highest-value hardware task rather than a leftover:
-   `P_quiescent` is a guess worth 18 of the arm's 31-36 W, and the 4.1:1 ratio is the main result's
+   `P_quiescent` is a guess worth 58% of the arm's per-episode joules, and the arm:SoC ratio (3.00:1 as of 2026-12-02) is the main result's
    load-bearing number.
 5. Drop: the equalised-exposure refinement of the *un-switched* ceiling (1.0% -> 3.0%) does not
    change any decision, because G3 caps the switched ceiling at ~1% regardless.

@@ -19,8 +19,8 @@ here first and the documentation repo cites it — never the reverse.
 | Project in one page | [`docs/overview.md`](docs/overview.md) |
 | P1 method and what each gate returned | [`docs/P1_guide.md`](docs/P1_guide.md) |
 | P1 results: on-arm trials, async engine | [`docs/P1_results.md`](docs/P1_results.md) |
-| **Latest checkpoint review (2026-12-01)** | [`docs/checkpoint_2026-12-01.md`](docs/checkpoint_2026-12-01.md) |
-| Prior checkpoints | [`docs/checkpoint_2026-11-30.md`](docs/checkpoint_2026-11-30.md), [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
+| **Latest checkpoint review (2026-12-02)** | [`docs/checkpoint_2026-12-02.md`](docs/checkpoint_2026-12-02.md) |
+| Prior checkpoints | [`docs/checkpoint_2026-12-01.md`](docs/checkpoint_2026-12-01.md), [`docs/checkpoint_2026-11-30.md`](docs/checkpoint_2026-11-30.md), [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |
 | Training-config bugs and retrain commands | [`docs/retrain_brief_v2.md`](docs/retrain_brief_v2.md) |
 | Jetson environments (two, both required) | [`jetson/README.md`](jetson/README.md) |
 
@@ -177,6 +177,56 @@ actually couples.
   free only because success is flat there (paired p=1.0); that was never a licence to spend into the
   decline. Regenerate with `python3 analysis/e_succ_frontier.py`.
 
+  **The curve's SHAPE transports to a second task; its LEVEL and KNEE do not (2026-12-02).**
+  `sim/run_second_task.sh` → `sim/results/second_task.csv`, n=50/cell, seed 3000, same checkpoint:
+
+  | delay | `libero_spatial[0]` | `libero_object[0]` |
+  |---|---|---|
+  | d=2 | 38/50 (76%) | **50/50 (100%)** |
+  | d=4 | 37/50 (74%) | **50/50 (100%)** |
+  | d=8 | 26/50 (52%) | 47/50 (94%) |
+  | d=12 | 11/50 (22%) | 13/50 (26%) |
+
+  All three pre-stated gates passed — flat knee (paired p=1.0), collapse by d=12 (p=0.0000), usable
+  level — so "flat, then a cliff" is a property of async chunked control and not of one task. **But
+  on `libero_object` the knee is at d=8, not d=4, so the curve is far FLATTER and a power state that
+  costs delay is correspondingly cheaper there.** There is no single global latency budget; it has to
+  be measured per task. (The mechanism is the slope, not the 100% level — see the next paragraph.)
+
+  **DELAY TOLERANCE, not success level, is what decides whether power tuning pays. (Corrected
+  2026-12-02 — the first version of this paragraph claimed a `1/p` amplifier and was WRONG.)**
+
+  `E_succ = (E_ok − E_fail) + E_fail/p`. With our magnitudes (`E_ok` ≈ 165 J, `E_fail` ≈ 545 J, a
+  failure running 285 steps against 80) that is `−380 + 545/p`. The **relative** cost of losing one
+  point of success is therefore **U-shaped, not amplified at low p**: 3.34% at p=1.00, 3.12% at 0.94,
+  **2.83% at 0.74** (the minimum sits near 0.70), 3.13% at 0.50, 4.89% at 0.26. It is marginally
+  *cheaper* to lose a point at 74% than at 100%. **Do not claim `1/p` amplifies the misranking.**
+
+  What actually separates our two tasks is the **slope of the success curve**, i.e. how much accuracy
+  the task loses per tick of added delay:
+
+  | task | success lost per tick | `E_succ` cost per tick |
+  |---|---|---|
+  | `spatial[0]` (hard), d=4→5 | **−12 points** | **+40.0%** |
+  | `object[0]` (easy), d=4→8 | **−1.5 points** | **+5.3%** |
+
+  An 8× difference in slope produces a 7.5× difference in the energy penalty. The success *level* is
+  almost incidental; **delay tolerance is the load-bearing task property.** So the claim to make is
+  not "our effect needs hard tasks" (which reads as task-selection) but **"the value of power tuning
+  is set by the task's delay tolerance, which varies 8× across the two tasks we measured."**
+
+  **Retracted in the same breath: the claim that ActTune's 4.15-point DVFS gain is explained by their
+  97–98% success.** Their reported success drops are across *precisions*, not across power states, so
+  that was an apples-to-oranges comparison. The supportable statement is narrower and is a gap rather
+  than a claim about their numbers: **they report no success-vs-delay curve, so their delay tolerance
+  is unknown.**
+
+  **B3 is therefore a specific answerable question:** what is the distribution of *delay tolerance*
+  (not just success level) across LIBERO tasks? Sweep all 10 `libero_spatial` tasks at d=4 and d=8,
+  n=20 each, ~2 h sim — the two delays give the slope directly. **Desk-blocking: nothing gets written
+  up before this clears**, because it decides whether the headline is a measured task property or a
+  task-selection artifact.
+
   **H4 is resolved as of 2026-12-02.** Mikul's paired `E_succ`: 408 (d=4) 96 J [69-136] vs 306 (d=5)
   135 J [93-200], ratio **1.40x [1.07, 1.90]** — the interval excludes 1.0. It pools the resolved
   energy difference with the borderline success difference, so it has more power than the
@@ -192,12 +242,38 @@ actually couples.
   ~509 J comes from scaling the short-window figure by 1.15x, and retraction-by-inherited-scaling is
   exactly what just happened once. Both are step 1 and step 2 in the new checkpoint.
 
-  **Notability caveat, 2026-12-01.** [ActTune](https://arxiv.org/abs/2610.08444) defines energy per
-  success identically (total GPU energy including failures / successes), adapts GPU frequency and
-  power cap **per inference call**, evaluates on **LIBERO**, and reports up to 76.8%. The original
-  framing is largely scooped. What remains unclaimed sits in its blind spots: it runs on an RTX
-  A6000 with the **memory clock fixed**, measures **no actuator energy**, and reports **no
-  success-vs-delay curve and no switching cost**. See the checkpoint's literature audit.
+  **Notability caveat, rewritten 2026-12-02 after reading the full text.**
+  [ActTune](https://arxiv.org/abs/2610.08444) is **primarily a QUANTISATION paper** — the 12-01 audit
+  mischaracterised it as a per-call DVFS paper. Its main knob is per-layer precision
+  (W4A16/W4A8/W4A4) chosen before each call by a 3-leaf decision tree over motion and gripper
+  features; GPU frequency and power cap are secondary, from an offline lookup table. The 76.8%
+  headline is mostly quantisation plus custom INT4×INT4 kernels. **The number that matters to us:
+  their operating-point ablation beats the best FIXED operating point by only 4.15 points** (400
+  episodes), which is consistent with our own 1.0% decoupling gap and is explained by their 97–98%
+  success rate — `E_succ = E_attempt/p` is inert near p=1.
+
+  It still defines energy per success identically and evaluates on LIBERO, so **the original framing
+  is largely scooped.** What remains unclaimed, each verified against the full text: the **memory
+  clock** (§3.4 verbatim, *"Comparisons use the same memory frequency"* — never studied, not listed
+  as a limitation), **embedded hardware** (RTX A6000 only), a **success-vs-delay curve** (none; their
+  latency constraint is an assumed **+10% budget**), and **switching cost** (said to be "included",
+  never quantified, and they gate changes to ≥2 calls apart). Their only stated limitation is
+  *"Validation on physical robots remains future work."*
+
+  **No artifacts released** — no code, weight banks, decision tree or lookup tables; GitHub search
+  returns zero. The base checkpoints ARE public (`moojink/openvla-7b-oft-finetuned-libero-*`, MIT,
+  8B BF16; `gs://openpi-assets/checkpoints/pi05_libero`, licence unstated), so their **models** are
+  reusable and their **method** is not. Do not attempt to replicate their quantisation: it needs AWQ
+  calibration, action-Jacobian weighting, the decision tree and unreleased INT4×INT4 kernels ported
+  from sm_86 to sm_87.
+
+  **The critique we can make, priced (`analysis/acttune_budget.py`):** a percentage latency budget
+  cannot see a quantisation boundary. **13 of our 24 measured states cross a delay step inside
+  ActTune's own +10% budget**, worst case +40.0% of `E_succ` (`MODE_50W_gpu816 native`, 4.2 ms of
+  free latency); and across the 11 non-crossing states there is a mean **37.2 ms free against a
+  16.3 ms budget — 2.28× more room than the rule permits.** Too loose and too strict at once. The
+  replacement is a **design rule, not a controller** (controllers add ~1% here): *spend latency up to
+  the quantisation boundary, never past it.*
 
   **Current order of work is the ordered plan in
   [`docs/checkpoint_2026-12-01.md`](docs/checkpoint_2026-12-01.md)**, with pre-stated gates: (1)
@@ -206,8 +282,52 @@ actually couples.
   sleep-vs-spin check; (6) the EMC knee at 1600/1331/1066 via `/sys/kernel/nvpmodel_clk_cap/emc`;
   (7) the INA260 rig.
 
-  **Closed, do not re-open:** every CPU knob (clock, governor, cores-online, power gating — the rail
-  is 17.1 W capable but inference uses 11% of it and idle is 1.5%, so C7/CC7 already collects the
+  **The one hardware knob that pays: cap EMC to 2133 MHz** via
+  `/sys/kernel/nvpmodel_clk_cap/emc`. **It saturates at 2133** — 1066 is within the replicate floor
+  at every cell measured, so there is no knee below it to hunt.
+
+  **Measured on BUSY power 2026-12-02 (`bench/emc_precision_grid.sh` → `results/emc_precision.csv`,
+  graded by `analysis/e2_grade.py`).** 22 s steady-state windows, uncapped bracketed first and last,
+  drift ≤272.8 mW against a 300 mW gate:
+
+  | clock | precision | capping to 2133 saves |
+  |---|---|---|
+  | gpu1300 | float32 | −3076 mW (−6.1%) |
+  | gpu1300 | float16 | **−5269 mW (−13.7%)** |
+  | gpu408 | float32 | −939 mW (−5.5%) |
+  | gpu408 | float16 | −1259 mW (−7.4%) |
+
+  **This supersedes the earlier 670.3 mW figure, which was IDLE-only** and which these numbers
+  confirm was a lower bound — by 8× at gpu1300/float16.
+
+  **The cap is worth +71% more at float16 than float32** (gpu1300; +34% at gpu408). Since ActTune's
+  primary knob *is* precision and it fixes the memory clock, it collects the smaller number by
+  construction. **Claim the magnitude, never the argmin** — the in-script verdict claimed the optimum
+  moves with precision and that was retracted the same day: both precisions saturate by 2133 and 1066
+  is within the floor (36 and 136 mW apart). Compare every margin against the floor before calling an
+  argmin a finding.
+
+  **One cell was DISQUALIFIED on the zero-delay-step rule, and it is the rule's best illustration:**
+  `gpu408 float16` sat at L_est 149.7 ms, **0.3 ms** under the 150 ms boundary; the cap added 1.8 ms
+  and pushed d from 3 to 4. A 7.4% power saving destroyed by crossing a boundary it had 0.3 ms of
+  room on.
+
+  **Unverified but possibly larger than the experiment: the float16 prefix is ~3.9× faster than
+  float32** (L_est 204.8→52.7 ms at gpu1300, 621.8→149.7 ms at gpu408 — far more than the 2× byte
+  reduction explains, so float32 is probably missing tensor cores). `gpu1300 + float16 + emc2133` is
+  60.8 ms, **d=2 at both 20 and 30 Hz**, rough `E_succ` ≈ 340 J against the current best 355 J.
+  **Do not adopt it as the operating point:** this is prefix-only, and there is no accuracy check on
+  an fp16 prefix because MPS aborts on mixed-dtype matmul (B6).
+
+  **Closed, do not re-open:** every CPU knob (clock, governor, cores-online, power gating). The rail
+  is 17.1 W capable, inference uses 11% of it, and idle sits at **exactly one INA3221 LSB (242 mW at
+  12.12 V; current quantises to 20 mA)** — so offlining pushes it below the instrument floor and
+  reads 0. **Do not read the per-core-count cells as levels**: every sample is 0 or 242 mW, and the
+  8-core cell's 8.1 mW mean with sd 44.3 is exactly *one* of 30 samples crossing the threshold
+  (predicted sd 44.3, matching to 0.1 mW). The real 12→8 change is bounded by half an LSB and could
+  be ~2 mW. That bounds the whole knob at [0, 242] mW = ≤1.5% of SoC energy, ≈0.4% of `E_succ`:
+  closed on the bound, and no better instrument changes the decision. Quote idle CPU as "≤1 LSB", never as a
+  precise 242 mW. C7/CC7 already collects the
   gain); delay-tolerance knobs past d=10 (RTC guidance, 5 cells at d=14/20, all 0/10); resolution,
   cameras and VLM depth (0/10 each **at d=0**); per-phase power switching (441-1359 ms stabilisation
   against 230-250 ms phases); and `bench/emc_probe.sh`, which wrote to the wrong sysfs node and is
