@@ -1,0 +1,1 @@
+run_id,device,suite,task_id,episode,init_state,seed,k,ta,res,cameras,vlm_layers,dtype,rtc,rtc_sched,rtc_weight,phase_hi,dose,d_lo,d_hi,phase_steps,chunk_d,e_act_by_phase,async_mode,delay_ms,d,mean_staleness,success,steps,n_infer,stall_steps,lat_med_ms,lat_p99_ms,e_mech_j,e_brake_j,s_tau2,t_active_s,e_actuator_j,servo_spec,wall_s,task

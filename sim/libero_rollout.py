@@ -47,7 +47,7 @@ REPO = "HuggingFaceVLA/smolvla_libero"
 RES = 256   # the checkpoint's declared input size
 
 FIELDS = ["run_id", "device", "suite", "task_id", "episode", "init_state", "seed", "k", "ta",
-          "res", "cameras", "vlm_layers", "rtc", "rtc_sched", "rtc_weight",
+          "res", "cameras", "vlm_layers", "dtype", "rtc", "rtc_sched", "rtc_weight",
           "phase_hi", "dose", "d_lo", "d_hi", "phase_steps", "chunk_d", "e_act_by_phase",
           "async_mode", "delay_ms", "d", "mean_staleness",
           "success", "steps", "n_infer", "stall_steps", "lat_med_ms", "lat_p99_ms",
@@ -117,7 +117,7 @@ def truncate_vlm(policy, n):
 
 
 def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=None,
-                vlm_layers=None):
+                vlm_layers=None, dtype=None):
     from lerobot.policies.factory import make_pre_post_processors
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
@@ -146,6 +146,20 @@ def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=No
     if vlm_layers:
         had = truncate_vlm(policy, vlm_layers)
         print(f"VLM depth: {had} -> {vlm_layers} layers (VLM and expert both)")
+    if dtype:
+        # fp16 is a LATENCY knob, and after the n=50 boundary sweep latency is the dominant term in
+        # E_succ: the AGX prefix is 185.7 ms fp32 against 48.2 ms fp16, which is d=4 -> d=1. The
+        # only open question is whether the numerics cost accuracy, and that is answerable in sim
+        # for free -- but NOT on MPS. Metal's matmul asserts at the driver level on a mixed-dtype
+        # accumulate ("Destination NDArray and Accumulator NDArray cannot have different
+        # datatype"), which aborts the process rather than raising, so there is nothing to catch
+        # and no partial result. Refuse up front instead. Run half precision on the AGX's CUDA
+        # torch, or screen it with frozen-observation deviation on CPU (`knob_screen.py`).
+        if device == "mps":
+            raise SystemExit(
+                f"--dtype {dtype} cannot run on MPS: Metal aborts the process on mixed-dtype "
+                f"matmul. Use --device cpu, or run it on CUDA.")
+        policy.to(dtype=getattr(torch, dtype))
     policy.to(device).eval()
     # The shipped preprocessor pins device="cuda"; without the override every batch lands on a
     # device the policy is not on.
@@ -153,6 +167,16 @@ def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=No
         policy.config, pretrained_path=REPO,
         preprocessor_overrides={"device_processor": {"device": device}},
     )
+    if dtype:
+        # The image path casts itself at the patch embedding, but `state_proj` does not, so a fp32
+        # state against fp16 weights raises "mat1 and mat2 must have the same dtype". Cast every
+        # float in the batch rather than that one key: the normalisation stats are fp32 too, and
+        # which tensors reach a Linear first is an implementation detail of the policy.
+        want = getattr(torch, dtype)
+
+        def pre(batch, _p=pre, _d=want):
+            return {k: (v.to(_d) if torch.is_tensor(v) and v.is_floating_point() else v)
+                    for k, v in _p(batch).items()}
     return policy, pre, post
 
 
@@ -517,6 +541,9 @@ def main():
                         "holds only those and guides nothing else, which separates the hard "
                         "prefix from the soft continuity pull; ONES holds everything to the "
                         "horizon. Default is the RTCConfig default, LINEAR.")
+    p.add_argument("--dtype", default="", choices=["", "float16", "bfloat16"],
+                   help="cast the policy weights. fp16 cuts the AGX prefix 185.7 -> 48.2 ms "
+                        "(d=4 -> d=1); this flag exists to price its accuracy cost in sim.")
     p.add_argument("--vlm-layers", type=int, default=0,
                    help="truncate the VLM and the action expert to their first N layers (0 = all "
                         "16). Early exit without the multi-exit training DeeR-VLA needs, and the "
@@ -555,7 +582,8 @@ def main():
     rtc = None if a.rtc == "off" else a.rtc
     policy, pre, post = load_policy(a.k, a.ta, a.device, res=a.res or None, rtc=rtc,
                                     rtc_weight=a.rtc_weight, rtc_sched=a.rtc_schedule,
-                                    vlm_layers=a.vlm_layers or None)
+                                    vlm_layers=a.vlm_layers or None,
+                                    dtype=a.dtype or None)
     drop = CAMS[a.cameras]
 
     # Resolve the delay once, before any episode, so every episode in a cell pays the same d.
@@ -656,7 +684,8 @@ def main():
         row = dict(run_id=run_id, device=a.device, suite=a.suite, task_id=a.task_id,
                    episode=ep, init_state=ep, seed="" if ep_seed is None else ep_seed,
                    k=a.k, ta=a.ta, res=a.res or int(policy.config.resize_imgs_with_padding[0]),
-                   cameras=a.cameras, vlm_layers=a.vlm_layers or 16, rtc=a.rtc,
+                   cameras=a.cameras, vlm_layers=a.vlm_layers or 16,
+                   dtype=a.dtype or "float32", rtc=a.rtc,
                    rtc_sched=(a.rtc_schedule or "LINEAR") if rtc else "",
                    rtc_weight=a.rtc_weight if rtc else "",
                    phase_hi=a.phase_hi or "", dose="" if a.phase_hi is None else a.dose,

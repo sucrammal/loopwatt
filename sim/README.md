@@ -145,6 +145,7 @@ falsify. Read them in order — they are the session's reasoning, not just its c
 | `run_knob_sweep3.sh` | the staleness curve with the time base **aligned** | `results/aligned_staleness.csv` |
 | `run_knob_sweep4.sh` | is the constraint the deadline (`d<=T_a`) or staleness? | `results/deadline_vs_staleness.csv` |
 | `run_knob_sweep5.sh` | does RTC guidance help past the d=10 cliff? | `results/delay_tolerance.csv` |
+| `run_headline.sh` | **the headline table**: naive vs aligned at the Nano's d=10, n=20, fresh seed | `results/headline.csv` |
 
 **Do not edit a sweep script while it is running.** Bash reads scripts incrementally, so appending
 cells to a running one silently loses them — two attribution cells were lost that way and had to be

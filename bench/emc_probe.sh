@@ -28,15 +28,18 @@ CLK=/sys/kernel/debug/clk/emc
 # script was outside both. Now it takes the same lock, and says so rather than queueing
 # silently for however long the grid has left.
 LOCK=/tmp/lw_gpu.lock          # the same lock run_grid.sh wraps chunk_bench in
-busy=$(pgrep -f 'bench/(run_grid|chunk_bench|run_overnight)' | grep -v "^$$\$" | head -1)
+busy=$(pgrep -f 'bench/(run_grid|run_rail_grid|chunk_bench|run_overnight|rail_split)' | grep -v "^$$\$" | head -1)
 if [ -n "$busy" ]; then
   echo "a grid is running (pid $busy) and this probe would contend with it for the GPU:" >&2
   ps -o pid=,etime=,args= -p "$busy" >&2
-  echo "wait for it, or stop it with: pkill -f 'bench/(run_grid|chunk_bench|run_overnight)'" >&2
+  echo "wait for it, or stop it with: pkill -f 'bench/(run_grid|run_rail_grid|chunk_bench|run_overnight|rail_split)'" >&2
   exit 1
 fi
-exec 9>"$LOCK"
-flock -n 9 || { echo "another GPU measurement holds $LOCK; not probing" >&2; exit 1; }
+# Shared helper: a plain `exec 9>` here failed for root, because fs.protected_regular refuses an
+# O_CREAT open of another user's file in /tmp. See bench/gpu_lock.sh.
+GPU_LOCK=$LOCK
+. "$(dirname "$0")/gpu_lock.sh"
+take_gpu_lock || exit 1
 
 # The venv belongs to the invoking user, not to root.
 UHOME=$(eval echo "~${SUDO_USER:-$USER}")

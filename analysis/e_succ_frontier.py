@@ -1,0 +1,182 @@
+r"""Which AGX power state minimises energy per SUCCESSFUL task, once latency is priced in accuracy.
+
+THE RESULT THIS EXISTS TO PRODUCE. Every power-state comparison in this project so far ranked
+states by watts, or at best by energy per chunk (`analysis/slack_value.py`). Both are intermediate
+numbers. The proposal's metric is `E_succ`, and the thing that makes `E_succ` different is that a
+power state sets the inference latency L, L sets the async delay d = ceil(L/dt), and d sets the
+SUCCESS RATE. A slower clock therefore does not merely trade watts for time -- it trades watts for
+failures, and a failure costs a full 280-step attempt.
+
+That channel IS the coupling H1 asked about. P2 looked for it in the power plateau and found 1.0%,
+because the clock barely moves watts once the chunk deadline stops binding. It runs through accuracy
+instead, and through accuracy it is enormous: the measured success curve falls from 76% at d<=4 to
+4% at d=14, so a clock choice worth 0.04 J/chunk can cost 12 points of success.
+
+THE SUCCESS CURVE (measured, not modelled). n=50 per point from the boundary sweep on
+`mikul/hw-sim`, aligned time base, LIBERO-spatial task 0, K=1, T_a=10:
+
+    d      2     3     4     5     8    10    12    14
+    succ  38    37    37    31    26    22    11     2     (out of 50)
+
+d<=2 is treated as flat at the d=2 value; the local n=20 sync cell in `sim/results/headline.csv`
+read 15/20 = 75%, which agrees. Intermediate d are linearly interpolated between measured points.
+**This supersedes the "~500 ms budget" from the n=10 sweeps.** At n=10 the curve looked flat to
+d=10; at n=50 it is flat only to d=4 (~200 ms) and then falls steadily, crossing 50% near d=9.
+
+WHY THE EPISODE COST MODEL IS TWO NUMBERS AND NOT A CURVE. From `sim/results/headline.csv`, a
+SUCCESSFUL episode costs the same whatever the delay -- 78.2 steps / 127.3 J of arm energy at d=0
+against 80.7 steps / 124.7 J at d=10. A failure costs 280-290 steps and ~400 J. So delay does not
+make attempts more expensive; it makes more of them fail. Energy per attempt is therefore a
+two-point model (success, failure) and the whole delay effect lives in the mixing weight. That is
+H4's mechanism stated in one sentence, and it is why SoC-only accounting misranks.
+
+WHAT THIS STRUCTURALLY CANNOT SEE. Four things, all of which bound the claim:
+
+  1. **One task.** libero_spatial[0] only. The success curve's shape is the load-bearing input and
+     it has been measured on a single task. A second suite is the first thing that would falsify
+     or generalise this.
+  2. **Arm energy is uncalibrated.** `PANDA_NOMINAL` is datasheet-shaped, not fitted, and its
+     18.0 W quiescent floor is a guess that accounts for roughly half of per-episode arm energy.
+     The ranking is robust to it (the floor is a constant per unit time, and successes and failures
+     differ by 3.6x in duration), but the absolute joules are not quotable.
+  3. **SoC power is uncalibrated tegrastats** on `AGX_MODULE`, n=1 per cell, replicate floor
+     0.024 W. Relative scale only.
+  4. **Sim success, hardware watts.** The two halves come from different places. That is the
+     project's standing compromise, declared in CLAUDE.md, not a new one.
+
+RUN: python3 analysis/e_succ_frontier.py
+"""
+
+import sys
+
+from slack_value import T_CHUNK_MS, cells
+
+# n=50 boundary sweep, aligned time base. d -> successes out of 50.
+SUCCESS_N = 50
+SUCCESS = {2: 38, 3: 37, 4: 37, 5: 31, 8: 26, 10: 22, 12: 11, 14: 2}
+
+# Measured in sim/results/headline.csv, means over the cells that produced them.
+STEPS_OK, STEPS_FAIL = 80.0, 285.0
+E_ARM_OK_J, E_ARM_FAIL_J = 125.0, 400.0
+TA = 10
+
+
+def success_rate(d):
+    """Linear interpolation between measured points; flat below the first and above the last."""
+    ds = sorted(SUCCESS)
+    if d <= ds[0]:
+        return SUCCESS[ds[0]] / SUCCESS_N
+    if d >= ds[-1]:
+        return SUCCESS[ds[-1]] / SUCCESS_N
+    for a, b in zip(ds, ds[1:]):
+        if a <= d <= b:
+            f = (d - a) / (b - a)
+            return (SUCCESS[a] + f * (SUCCESS[b] - SUCCESS[a])) / SUCCESS_N
+    raise AssertionError
+
+
+def e_succ(state):
+    """Expected joules per successful task at this power state. SoC + arm, over all attempts."""
+    d = int(-(-state["lat"] // 50))
+    p = success_rate(d)
+    chunks_ok = -(-STEPS_OK // TA)
+    chunks_fail = -(-STEPS_FAIL // TA)
+    soc_ok, soc_fail = state["e"] * chunks_ok, state["e"] * chunks_fail
+    per_attempt = p * (E_ARM_OK_J + soc_ok) + (1 - p) * (E_ARM_FAIL_J + soc_fail)
+    return d, p, soc_ok, per_attempt / p if p else float("inf")
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else "results/smolvla_feasibility.csv"
+    rows = cells(path)
+    for r in rows:
+        r["d"], r["p"], r["soc_ok"], r["e_succ"] = e_succ(r)
+
+    print(f"SmolVLA K=1, 2 cams, AGX module rail, T_a={TA} at 20 Hz "
+          f"(chunk period {T_CHUNK_MS:.0f} ms)")
+    print(f"success curve n={SUCCESS_N}/point; arm energy uncalibrated; SoC n=1/cell\n")
+    print(f"  {'state':<32} {'dtype':<16} {'L ms':>6} {'d':>3} {'succ':>6} "
+          f"{'E/chunk J':>9} {'E_soc/ep':>9} {'E_succ J':>9}")
+    for r in sorted(rows, key=lambda r: r["e_succ"]):
+        print(f"  {r['tag']:<32} {r['dtype']:<16} {r['lat']:>6.1f} {r['d']:>3} "
+              f"{100 * r['p']:>5.0f}% {r['e']:>9.4f} {r['soc_ok']:>9.1f} {r['e_succ']:>9.0f}")
+
+    # The misranking, which is the point. Three metrics, three winners -- or not.
+    print("\n  winner under each metric:")
+    picks = {}
+    for name, key in (("busy watts", lambda r: r["busy"]),
+                      ("energy per chunk", lambda r: r["e"]),
+                      ("energy per success", lambda r: r["e_succ"])):
+        w = min(rows, key=key)
+        picks[name] = w
+        print(f"    {name:<19} -> {w['tag']:<32} {w['dtype']:<16} "
+              f"L={w['lat']:>6.1f} ms  d={w['d']}  succ={100 * w['p']:.0f}%  "
+              f"E_succ={w['e_succ']:.0f} J")
+    a, b = picks["energy per chunk"], picks["energy per success"]
+    if a is not b:
+        pen = 100 * (a["e_succ"] - b["e_succ"]) / b["e_succ"]
+        print(f"\n  per-chunk tuning picks a state that costs {pen:+.1f}% on E_succ "
+              f"({a['tag']} at d={a['d']}, {100 * a['p']:.0f}% vs {100 * b['p']:.0f}%).")
+    else:
+        print("\n  per-chunk and per-success tuning agree here, so the misranking does not bite "
+              "at K=1 on this task -- the states that fit under d=4 are also the cheap ones.")
+
+    # What one step of d costs, in the currency the hardware knobs are denominated in.
+    print("\n  exchange rate near the knee (what one extra step of delay costs):")
+    base = min(rows, key=lambda r: r["e_succ"])
+    for extra in (1, 2, 4):
+        d = base["d"] + extra
+        p = success_rate(d)
+        per = p * (E_ARM_OK_J + base["e"] * 8) + (1 - p) * (E_ARM_FAIL_J + base["e"] * 29)
+        es = per / p if p else float("inf")
+        print(f"    d={base['d']}->{d} ({50 * extra:>3} ms more): succ "
+              f"{100 * base['p']:.0f}% -> {100 * p:.0f}%, E_succ {base['e_succ']:.0f} -> {es:.0f} J "
+              f"({100 * (es - base['e_succ']) / base['e_succ']:+.1f}%)")
+    print(f"\n  so a knob may spend latency only if it buys more than that in watts. One chunk's "
+          f"SoC energy is {base['e']:.2f} J against {E_ARM_OK_J + base['e'] * 8:.0f} J for a whole "
+          f"successful attempt, i.e. the SoC is "
+          f"{100 * base['e'] * 8 / (E_ARM_OK_J + base['e'] * 8):.0f}% of it.")
+
+
+def h1(path):
+    r"""Does the E_succ-optimal power state change with K? That is H1's question, in the right metric.
+
+    Legitimate only because K's degeneracy is itself a measured finding here: more flow steps buy
+    sampling variance, not accuracy (`e_gt` +0.28% held-out; sim success flat in K). So K is a pure
+    LATENCY knob, success stays a function of d alone, and the K x state grid can be priced from one
+    success curve. If K changed accuracy this would need a success curve per K.
+    """
+    print("\n\n  H1, in E_succ rather than watts: does the optimal state move with K?\n")
+    print(f"  {'K':>3}  {'best state for this K':<32} {'dtype':<16} {'L ms':>6} {'d':>3} "
+          f"{'succ':>5} {'E_succ J':>9}")
+    best_per_k, grid = {}, {}
+    for k in ("1", "2", "4", "10"):
+        rows = cells(path, k=k)
+        if not rows:
+            continue
+        for r in rows:
+            r["d"], r["p"], r["soc_ok"], r["e_succ"] = e_succ(r)
+            grid[(k, r["tag"], r["dtype"])] = r
+        w = min(rows, key=lambda r: r["e_succ"])
+        best_per_k[k] = w
+        print(f"  {k:>3}  {w['tag']:<32} {w['dtype']:<16} {w['lat']:>6.1f} {w['d']:>3} "
+              f"{100 * w['p']:>4.0f}% {w['e_succ']:>9.0f}")
+    tags = {(w["tag"], w["dtype"]) for w in best_per_k.values()}
+    print(f"\n  distinct winning states across K: {len(tags)}")
+    if len(tags) == 1:
+        print("  -> the optimum does NOT move with K. Independent tuning loses nothing, so H1's "
+              "joint-tuning claim stays unsupported even in the right metric -- what changed is "
+              "H4, the misranking, not H1.")
+    else:
+        print("  -> the optimum DOES move with K, which is H1's mechanism in the right metric.")
+    if grid:
+        k_best = min(best_per_k, key=lambda k: best_per_k[k]["e_succ"])
+        w = best_per_k[k_best]
+        print(f"  global argmin: K={k_best}, {w['tag']} {w['dtype']}, "
+              f"E_succ {w['e_succ']:.0f} J at d={w['d']}")
+    return best_per_k
+
+
+if __name__ == "__main__":
+    main()
+    h1(sys.argv[1] if len(sys.argv) > 1 else "results/smolvla_feasibility.csv")
