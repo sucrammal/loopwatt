@@ -34,6 +34,13 @@ n=1 per cell, replicate floor 0.024 W, so G-b's verdict is a ranking claim and n
 energy claim. The arm model's quiescent constant is a datasheet guess contributing 58% of arm
 energy, so absolute E_succ joules are not quotable (checkpoint B4).
 
+SUPERSEDED FOR G-c BY `analysis/staleness_split.py`. That script re-ran this comparison as four
+matched pairs at equal mean chunk index, all in one seed over the same 50 initial states, with no
+interpolated reference point. It confirms G-c's FAIL -- d and T_a are not interchangeable -- but
+corrects the mechanism: the effect is not "a ramp is gentler than a lag" but "d is expensive and
+T_a is nearly free", since success is FLAT across T_a = 10..40 at d=4 (p=0.6476). Quote the
+matched-pair numbers, not the +26 points below, which rests on a cross-seed interpolated d=9.
+
 RUN: python3 analysis/chunk_sweep.py sim/results/chunk_sweep.csv
 """
 

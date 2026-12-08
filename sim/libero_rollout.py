@@ -47,7 +47,7 @@ REPO = "HuggingFaceVLA/smolvla_libero"
 RES = 256   # the checkpoint's declared input size
 
 FIELDS = ["run_id", "device", "suite", "task_id", "episode", "init_state", "seed", "k", "ta",
-          "res", "cameras", "vlm_layers", "dtype", "rtc", "rtc_sched", "rtc_weight",
+          "res", "cameras", "vlm_layers", "dtype", "compress", "rtc", "rtc_sched", "rtc_weight",
           "phase_hi", "dose", "d_lo", "d_hi", "phase_steps", "chunk_d", "e_act_by_phase",
           "async_mode", "delay_ms", "d", "mean_staleness",
           "success", "steps", "n_infer", "stall_steps", "lat_med_ms", "lat_p99_ms",
@@ -117,7 +117,8 @@ def truncate_vlm(policy, n):
 
 
 def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=None,
-                vlm_layers=None, dtype=None):
+                vlm_layers=None, dtype=None, sparsity=None, wbits=0, rank=0,
+                svd_seed=0):
     from lerobot.policies.factory import make_pre_post_processors
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
@@ -146,6 +147,13 @@ def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=No
     if vlm_layers:
         had = truncate_vlm(policy, vlm_layers)
         print(f"VLM depth: {had} -> {vlm_layers} layers (VLM and expert both)")
+    if sparsity or wbits or rank:
+        # Weight-space knobs, applied before .to(device) so the prune/round happens once on CPU
+        # fp32 weights. These are ACCURACY knobs only in this harness -- see sim/compress.py on
+        # why unstructured sparsity and fake quantization buy no energy on the hardware we have.
+        import compress
+        compress.apply(policy.model, sparsity=sparsity, wbits=wbits, rank=rank,
+                       seed=svd_seed)
     if dtype:
         # fp16 is a LATENCY knob, and after the n=50 boundary sweep latency is the dominant term in
         # E_succ: the AGX prefix is 185.7 ms fp32 against 48.2 ms fp16, which is d=4 -> d=1. The
@@ -544,6 +552,17 @@ def main():
     p.add_argument("--dtype", default="", choices=["", "float16", "bfloat16"],
                    help="cast the policy weights. fp16 cuts the AGX prefix 185.7 -> 48.2 ms "
                         "(d=4 -> d=1); this flag exists to price its accuracy cost in sim.")
+    p.add_argument("--sparsity", default="",
+                   help="magnitude-prune Linear weights: a fraction in [0,1) or '2:4'. "
+                        "Accuracy knob only; see sim/compress.py.")
+    p.add_argument("--wbits", type=int, default=0,
+                   help="fake per-channel symmetric weight quantization to this many bits")
+    p.add_argument("--svd-seed", type=int, default=0,
+                   help="seed for GLUESTICK's randomized SVD; fixes the correction bank")
+    p.add_argument("--rank", type=int, default=0,
+                   help="GLUESTICK correction rank; needs --sparsity. rank=0 is the pruned model "
+                        "and full rank reconstructs dense, so this interpolates between them. "
+                        "Unlike --sparsity its cost is REAL extra matmul, so it moves latency too.")
     p.add_argument("--vlm-layers", type=int, default=0,
                    help="truncate the VLM and the action expert to their first N layers (0 = all "
                         "16). Early exit without the multi-exit training DeeR-VLA needs, and the "
@@ -583,7 +602,9 @@ def main():
     policy, pre, post = load_policy(a.k, a.ta, a.device, res=a.res or None, rtc=rtc,
                                     rtc_weight=a.rtc_weight, rtc_sched=a.rtc_schedule,
                                     vlm_layers=a.vlm_layers or None,
-                                    dtype=a.dtype or None)
+                                    dtype=a.dtype or None,
+                                    sparsity=a.sparsity or None, wbits=a.wbits,
+                                    rank=a.rank, svd_seed=a.svd_seed)
     drop = CAMS[a.cameras]
 
     # Resolve the delay once, before any episode, so every episode in a cell pays the same d.
@@ -685,7 +706,11 @@ def main():
                    episode=ep, init_state=ep, seed="" if ep_seed is None else ep_seed,
                    k=a.k, ta=a.ta, res=a.res or int(policy.config.resize_imgs_with_padding[0]),
                    cameras=a.cameras, vlm_layers=a.vlm_layers or 16,
-                   dtype=a.dtype or "float32", rtc=a.rtc,
+                   dtype=a.dtype or "float32",
+                   compress="+".join(x for x in [
+                       (f"sp{a.sparsity}" + (f"r{a.rank}" if a.rank else "")) if a.sparsity else "",
+                       f"w{a.wbits}" if a.wbits else ""] if x) or "dense",
+                   rtc=a.rtc,
                    rtc_sched=(a.rtc_schedule or "LINEAR") if rtc else "",
                    rtc_weight=a.rtc_weight if rtc else "",
                    phase_hi=a.phase_hi or "", dose="" if a.phase_hi is None else a.dose,

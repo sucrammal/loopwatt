@@ -15,6 +15,7 @@ energy, over all attempts) for peg insertion on an SO-100 arm driven by a Jetson
 | **Current state, hypotheses, and working rules** | [`CLAUDE.md`](CLAUDE.md) |
 | Project in one page | [`docs/overview.md`](docs/overview.md) |
 | **LIBERO: knob results, literature survey, open questions** | [`docs/libero_plan.md`](docs/libero_plan.md) |
+| **Models, seeds and compression settings (start here to reproduce)** | [`docs/experiment_registry.md`](docs/experiment_registry.md) |
 | LIBERO setup and knob commands that work on macOS | [`sim/README.md`](sim/README.md) |
 | **Latest checkpoint review (Nov 30)** | [`docs/checkpoint_2026-11-30.md`](docs/checkpoint_2026-11-30.md) |
 | Previous checkpoint review (Nov 18) | [`docs/checkpoint_2026-11-18.md`](docs/checkpoint_2026-11-18.md) |

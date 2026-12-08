@@ -145,6 +145,43 @@ actually couples.
   tuning gains when the budget grows. n=1 per cell, so the sign is safe against the 0.024 W floor
   and the magnitude is not.
 
+  **Staleness is NOT one number: delay dominates, the horizon is nearly free.** Matched-pair
+  validation of the chunk sweep, `sim/run_staleness_split.sh` → `analysis/staleness_split.py`, nine
+  cells at seed 5000 over the same 50 initial states, so every comparison is paired. A cell
+  `(d, T_a)` executes chunk indices `d … d+T_a−1`, so its *mean chunk index* is `d + (T_a−1)/2`; the
+  project had assumed that one number summarises what the policy suffers. It does not. Holding the
+  mean index equal and varying only the split between a constant lag (`d`) and an open-loop ramp
+  (`T_a`):
+
+  | pair | mean idx | ramp `(d,T_a)` | lag `(d,T_a)` | ramp | lag | discordant | p |
+  |---|---|---|---|---|---|---|---|
+  | A | 8.5 | (4, 10) | (6, 6) | 62% | 72% | 3–8 | 0.2266 |
+  | B | 11.5 | (2, 20) | (7, 10) | **84%** | 52% | 17–1 | **0.0001** |
+  | C | 13.5 | (4, 20) | (9, 10) | **80%** | 52% | 17–3 | **0.0026** |
+  | D | 18.5 | (4, 30) | (9, 20) | **68%** | 6% | 31–0 | **0.0000** |
+
+  G-1 PASS (3 of 4 pairs resolved, all favouring the ramp). G-3 PASS: the `(4,10)` replicate read
+  31/50 = 62%, inside the Wilson interval of both priors (34/50, 37/50).
+
+  **But read G-2 before quoting G-1.** At `d=4`, success across `T_a` = 10/20/30/40 is
+  62/80/68/68% — **flat** (10 vs 40 paired, 8–11 discordant, **p=0.6476**). So the mechanism is not
+  really "a ramp beats a lag"; it is that **`d` is the expensive knob and `T_a` is nearly free**, up
+  to 2 s of open-loop execution. Pair A, the lowest-contrast pair, in fact favoured the *lag*
+  (62% vs 72%, unresolved) — the direction is not universal, it is noise where `d` barely differs.
+
+  **The one cell that breaks the pattern is the interesting one.** `(d=9, T_a=20)` scored **3/50 =
+  6%**, where `(d=9, T_a=10)` scored 52% and `(d=4, T_a=30)` scored 68%. Neither knob alone predicts
+  that: the horizon is free at `d=4` and ruinous at `d=9`. So there is a genuine **interaction** —
+  the horizon is free only while the delay is small, and the honest claim is two-dimensional, not
+  one number and not two independent terms.
+
+  **Why it matters for scheduling.** A power scheduler can spend staleness on the horizon almost for
+  free, and `T_a` costs nothing to change (no clock settling, no switch); `d` is what a slower clock
+  buys you, and `d` is what the policy actually charges for. Long chunk at small `d` is both the
+  accuracy-best and the energy-best corner, because a longer chunk also amortises the prefix over
+  more control steps. That corner was not predicted by the mean-staleness model the project had been
+  using.
+
   ### The operating point (use this unless you have a reason not to)
 
   | | |
@@ -249,8 +286,10 @@ actually couples.
   features; GPU frequency and power cap are secondary, from an offline lookup table. The 76.8%
   headline is mostly quantisation plus custom INT4×INT4 kernels. **The number that matters to us:
   their operating-point ablation beats the best FIXED operating point by only 4.15 points** (400
-  episodes), which is consistent with our own 1.0% decoupling gap and is explained by their 97–98%
-  success rate — `E_succ = E_attempt/p` is inert near p=1.
+  episodes), which is consistent with our own 1.0% decoupling gap. **Do not explain that 4.15 by
+  their 97–98% success** — that claim was made and retracted above; their success drops are across
+  *precisions*, not power states. The supportable statement is the narrower one: they report no
+  success-vs-delay curve, so their delay tolerance is unknown.
 
   It still defines energy per success identically and evaluates on LIBERO, so **the original framing
   is largely scooped.** What remains unclaimed, each verified against the full text: the **memory
@@ -266,6 +305,80 @@ actually couples.
   reusable and their **method** is not. Do not attempt to replicate their quantisation: it needs AWQ
   calibration, action-Jacobian weighting, the decision tree and unreleased INT4×INT4 kernels ported
   from sm_86 to sm_87.
+
+  ### "Don't Run with Scissors" (ICLR 2026 submission 21771) — the sparsity paper
+
+  Read 2026-12-07 from `~/Downloads/21771_Don_t_Run_with_Scissors_.pdf`, 21 pages, double-blind.
+  *"Pruning Breaks VLA Models but They Can Be Recovered."* Project page
+  `https://gluestick-vla.github.io/`.
+
+  **The finding we care about.** Pruning a VLA at the sparsity levels LLMs tolerate fine is
+  catastrophic. Their Table 1, LIBERO:
+
+  | model | method | success | unsafe episodes |
+  |---|---|---|---|
+  | OpenVLA | dense | 85.2% | 33.4% |
+  | OpenVLA | Magnitude 50% 2:4 | **0.0%** | 46.4% |
+  | OpenVLA | Wanda 50% 2:4 | **0.0%** | 51.6% |
+  | NaVILA | dense | 43.0% | 23.0% |
+  | NaVILA | Magnitude 50% 2:4 | **0.0%** | 100.0% |
+
+  For contrast they cite LLaMA-2-70B losing 7.13% (Magnitude) / 2.94% (Wanda) at the *same* 50% 2:4,
+  and LLaVA-7B losing 12.5%. So the VLA penalty is an order of magnitude worse than the VLM penalty.
+
+  **Their mechanism (Figure 2), which is the part worth stealing.** They SVD equal-sized language-
+  backbone layers of OpenVLA, LLaMA-2-7B and Qwen2-VL-7B. LLM/VLM spectra are anisotropic — steep
+  drop, long tail — so energy concentrates in a few directions and pruning trims low-energy ones.
+  **VLA spectra are visibly flatter**, so energy is spread across many directions and even
+  small-magnitude weights carry signal. That is a *structural* reason a VLA has no cheap weights, and
+  it is the cleanest available explanation for why this project found every knob degenerate: a
+  policy whose weight spectrum is flat has no slack to give up gradually.
+
+  **GLUESTICK, their method.** Per linear layer, take the gap `W_gap = W_dense − W_pruned`, keep its
+  top-`r` singular directions (`A = U_r Σ_r`, `B = V_r`), and apply at inference as
+  `h(x) = W_pruned·x + A(Bᵀx)`. Training-free, pruning-agnostic, one-time offline SVD. Costs
+  `O((d_in + d_out)·r)` on top of the sparse matmul against `O(d_in·d_out)` dense. At r=500 it
+  recovers ~50% of lost success (LIBERO mean −35.7 vs Full Sparse −72.4).
+
+  Their Table 2, change in success relative to dense, averaged over OpenVLA and WorldVLA:
+
+  | method | Spatial | Object | Goal | Long | mean |
+  |---|---|---|---|---|---|
+  | Full Sparse | −85.2 | −72.4 | −76.2 | −55.8 | −72.4 |
+  | Sparse language backbone | −69.5 | −57.3 | −58.5 | −49.3 | −58.7 |
+  | Memory-matched sparse LBB | −71.6 | −57.9 | −57.8 | −49.8 | −59.3 |
+  | GLUESTICK-500 | −32.8 | −34.9 | −32.9 | −42.2 | −35.7 |
+
+  **Why this is the knob this project needed.** `r` interpolates the endpoints *exactly* — r=0 is the
+  pruned model, r=min(d_in,d_out) reconstructs dense — and monotonically between them by
+  Eckart–Young. So unlike K, T_a, resolution and VLM depth, it cannot be degenerate by construction.
+  Implemented in [`sim/compress.py`](sim/compress.py) with a self-check that verifies all three
+  properties (full rank → dense to 2e-06, r=0 bit-equal to pruned, residual falls 4.88 → 2.07 →
+  1.18 → 0.00).
+
+  **The gaps, each checked against the full text.**
+  1. **No efficiency is measured anywhere in the paper.** No latency, no throughput, no energy, no
+     watts. Power is *cited* (Han et al., 2016) and never measured; the only efficiency axis they
+     quantify is VRAM. So the efficiency half of their efficiency–accuracy trade is unquantified —
+     and that is exactly this project's instrument.
+  2. **One rank.** They report GLUESTICK-500 only, so the accuracy-vs-rank curve and its knee are
+     absent. `r` is their own headline hyperparameter and its sweep is not in the paper.
+  3. **No success-vs-sparsity curve.** Only dense and 50% 2:4. The shape in between is unmeasured;
+     `sim/run_compress_screen.sh` measures it.
+  4. **Synchronous evaluation, so their correction's latency is free.** Nothing in the paper has a
+     delay, an action chunk executing against a clock, or an async controller. On real hardware the
+     correction's extra matmul raises L, which raises `d`, which costs success — so the rank that is
+     best for them is not the rank that is best on a robot. **That is our contribution and it needs
+     no sparse-kernel work**, because the correction is real float matmul even in our harness.
+  5. **The safety result is striking but confounded.** Unsafe-episode rate *rises* under pruning
+     (33.4% → 46.4%/51.6%). At 0.0% success, though, a pruned model is flailing for the full episode,
+     so more collisions may be a consequence of failing rather than of being less safe per unit of
+     progress. They do not normalise by episode length or by progress.
+
+  **Reproduced on our side (2026-12-07):** 2:4 magnitude sparsity on SmolVLA scored **0/2 at d=0**
+  against a dense 16/20 = 80%, i.e. the collapse transports to a 500M policy a tenth the size of
+  OpenVLA. Note this is *magnitude*, not Wanda; the paper found both go to 0.0%, so magnitude is a
+  fair screen, but a magnitude cliff does not prove a Wanda cliff at the same level.
 
   **The critique we can make, priced (`analysis/acttune_budget.py`):** a percentage latency budget
   cannot see a quantisation boundary. **13 of our 24 measured states cross a delay step inside
