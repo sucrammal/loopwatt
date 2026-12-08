@@ -126,24 +126,33 @@ def main(path, power_path="results/smolvla_feasibility.csv"):
 
     # ---- G-c ------------------------------------------------------------------------------------
     print("\n  G-c is staleness one number? Compare each (d, T_a) cell against the T_a=10 curve")
-    print(f"      at the EQUIVALENT delay d_eq = d + (T_a-1)/2. Reference curve n={SUCCESS_N}:")
-    print(f"      {SUCCESS}")
-    print(f"\n    {'T_a':>4} {'d_eq':>6} {'measured':>10} {'predicted':>10} {'gap':>8}")
+    print("      at equal MEAN CHUNK INDEX. A cell (d, T_a) executes chunk indices d..d+T_a-1, so")
+    print("      its mean index is d + (T_a-1)/2 -- and the REFERENCE cells are themselves at")
+    print("      T_a=10, so they already carry their own (10-1)/2 = 4.5. The reference delay at")
+    print("      equal mean index is therefore d_ref = d + (T_a-1)/2 - 4.5, NOT d + (T_a-1)/2.")
+    print("      (The first version of this script compared against the latter and double-counted")
+    print("      the horizon term, overstating the T_a=20 gap as +66 points.)")
+    print(f"      Reference curve n={SUCCESS_N}: {SUCCESS}")
+    print(f"\n    {'T_a':>4} {'mean idx':>9} {'d_ref':>6} {'measured':>10} {'predicted':>10} {'gap':>8}  note")
     worst = (None, 0.0)
     for ta in tas:
         v = cells[ta]
-        d_eq = d + (ta - 1) / 2
+        mean_idx = d + (ta - 1) / 2
+        d_ref = mean_idx - 4.5
         meas = sum(v.values()) / len(v)
-        pred = success_rate(d_eq)
+        pred = success_rate(max(d_ref, 0.0))
         gap = meas - pred
-        if abs(gap) > abs(worst[1]):
+        # A cell that stalls is not measuring staleness: stall/chunk = max(0, d - T_a).
+        stalls = max(0, d - ta)
+        note = f"CONFOUNDED: {stalls} stall(s)/chunk" if stalls else ""
+        if not stalls and abs(gap) > abs(worst[1]):
             worst = (ta, gap)
-        print(f"    {ta:>4} {d_eq:>6.1f} {100 * meas:>9.0f}% {100 * pred:>9.0f}% "
-              f"{100 * gap:>+7.0f} pts")
+        print(f"    {ta:>4} {mean_idx:>9.1f} {d_ref:>6.1f} {100 * meas:>9.0f}% {100 * pred:>9.0f}% "
+              f"{100 * gap:>+7.0f} pts  {note}")
     # Wilson half-width at n=50, p~0.5, is about +/-14 points; anything inside that is not a miss.
     tol = 14.0
     ok = abs(100 * worst[1]) <= tol
-    print(f"\n    worst gap: T_a={worst[0]} at {100 * worst[1]:+.0f} points against a ~±{tol:.0f}-point "
+    print(f"\n    worst gap among NON-STALLING cells: T_a={worst[0]} at {100 * worst[1]:+.0f} points against a ~±{tol:.0f}-point "
           f"Wilson half-width at n={SUCCESS_N}.")
     print(f"    -> G-c {'PASS: the (d, T_a) surface collapses to mean staleness, so one curve predicts both knobs.' if ok else 'FAIL: d and T_a act differently. Report the mechanism -- d is a CONSTANT lag on every action, (T_a-1)/2 is the mean of a RAMP, and a policy with drift gain < 1 need not suffer them equally.'}")
 
