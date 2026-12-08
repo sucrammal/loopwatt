@@ -380,6 +380,35 @@ actually couples.
   OpenVLA. Note this is *magnitude*, not Wanda; the paper found both go to 0.0%, so magnitude is a
   fair screen, but a magnitude cliff does not prove a Wanda cliff at the same level.
 
+  **The full screen (2026-12-08), seed 6000, n=20, d=0, `libero_spatial[0]`, paired initial states.**
+  `sim/run_compress_screen.sh` → `analysis/compress_screen.py`. This measures the curve the paper does
+  not report: it has dense and 50% 2:4 and nothing in between.
+
+  | setting | success | % of dense | paired vs dense |
+  |---|---|---|---|
+  | dense | 16/20 (80%) | 100% | reference |
+  | sparsity 0.1 | 12/20 (60%) | 75% | 4–0, p=0.1250 |
+  | sparsity 0.2 | 14/20 (70%) | 88% | 3–1, p=0.6250 |
+  | sparsity 0.3 | 9/20 (45%) | 56% | 8–1, **p=0.0391** |
+  | sparsity 0.4 | 0/20 (0%) | 0% | 16–0, **p<0.0001** |
+  | sparsity 0.5 | 0/20 (0%) | 0% | 16–0, **p<0.0001** |
+  | 2:4 | 0/20 (0%) | 0% | 16–0, **p<0.0001** |
+  | 8-bit weights | 15/20 (75%) | 94% | 1–0, p=1.0000 |
+  | 6-bit weights | 16/20 (80%) | 100% | 1–1, p=1.0000 |
+  | 4-bit weights | 6/20 (30%) | 38% | 12–2, **p=0.0129** |
+
+  **G-A PASS, G-B PASS, G-C knee at sparsity 0.3.** Sparsity is a *dial* from 0 to 0.3 and a *cliff*
+  at 0.4 — so there are usable intermediate operating points, which is what every earlier knob lacked.
+
+  **Quantization has its own cliff, between 6 and 4 bits.** 6-bit is free (80%, identical to dense);
+  4-bit costs 50 points and resolves. **This corrects a claim made earlier in the day** that
+  quantization is uniformly degenerate — it is degenerate only down to 6 bits. It sits in tension with
+  ActTune (W4A8/W4A4 at 97–98% where our naive 4-bit is 30%), and the likely resolution is that the
+  gap *is* their method: AWQ calibration, action-Jacobian weighting and a per-layer decision tree,
+  against our uniform round-to-nearest on all 526 layers. Confounded by model size (500M is more
+  quantization-sensitive than 7B) and by weight-only vs weight-and-activation, so read it as a measure
+  of what their calibration buys and not as a refutation.
+
   **The critique we can make, priced (`analysis/acttune_budget.py`):** a percentage latency budget
   cannot see a quantisation boundary. **13 of our 24 measured states cross a delay step inside
   ActTune's own +10% budget**, worst case +40.0% of `E_succ` (`MODE_50W_gpu816 native`, 4.2 ms of

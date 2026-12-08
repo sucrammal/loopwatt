@@ -149,13 +149,27 @@ four whose cost is measurable on the hardware we have.
 | 0.4 | **0/20 (0%)** | 0% |
 | 0.5 | **0/20 (0%)** | 0% |
 | 2:4 | **0/20 (0%)** | 0% |
-| 8-bit | 14/18 (78%)* | 98% |
+| 8-bit | 15/20 (75%) | 94% |
+| 6-bit | 16/20 (80%) | 100% |
+| 4-bit | 6/20 (30%) | 38% |
 
-\* in flight at time of writing; 6-bit and 4-bit pending, as are the rank sweep and the 10-task run.
+Resolved against dense by paired exact McNemar: sparsity 0.3 (p=0.0391), 0.4 / 0.5 / 2:4
+(p<0.0001), 4-bit (p=0.0129). The 8-bit and 6-bit cells are unresolved (p=1.0 both).
 
 The 2:4 collapse **reproduces the paper** (OpenVLA on LIBERO-Spatial: 85.2% dense → 0.0%) on a policy
 a tenth the size. The 0.1–0.3 ramp is new: the paper reports only the single 50% 2:4 point, so the
 shape of the curve between dense and collapse is not in it.
+
+**Quantization has a cliff too, between 6 and 4 bits.** 6-bit is free (80%, identical to dense) and
+4-bit costs 50 points. That sits in tension with ActTune, which runs W4A8/W4A4 and reports 97–98%
+where our naive 4-bit lands at 30%. The likely explanation is that the gap *is* their method — AWQ
+calibration, action-Jacobian weighting, and a decision tree choosing which layers get 4 bits, against
+our uniform round-to-nearest on all 526 layers. Read it as a measure of what their calibration buys,
+not as a contradiction: the comparison is confounded by model size (a 500M policy is more
+quantization-sensitive than a 7B one) and by weight-only vs weight-and-activation quantization.
+
+**The knee, as a scheduler would use it:** sparsity 0.3 is the largest level holding ≥50% of dense
+success (45% = 56% of dense).
 
 ### Hosting and switching (measured: `analysis/hosting_switching.py`)
 
