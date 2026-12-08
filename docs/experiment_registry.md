@@ -171,6 +171,50 @@ quantization-sensitive than a 7B one) and by weight-only vs weight-and-activatio
 **The knee, as a scheduler would use it:** sparsity 0.3 is the largest level holding ≥50% of dense
 success (45% = 56% of dense).
 
+### GLUESTICK rank is dead on this policy (seed 7000, n=20, d=0)
+
+| rank | success | L_med ms | vs dense |
+|---|---|---|---|
+| dense | 15/20 (75%) | 314.9 | reference |
+| 0 (pruned) | 0/20 | 319.8 | 15–0, p=0.0001 |
+| 8 | 0/20 | 376.7 | 15–0, p=0.0001 |
+| 32 | 0/20 | 384.5 | 15–0, p=0.0001 |
+| 128 | 0/20 | 418.0 | 15–0, p=0.0001 |
+| 512 | 0/20 | 547.9 | 15–0, p=0.0001 |
+
+G-1 FAIL (no intermediate point), G-2 PASS (228.1 ms span, monotone), G-3 FAIL (every `E_succ`
+infinite at p=0).
+
+**The correction is not broken — it works and still does not help.** On a frozen observation with
+identical sampling noise, mean |action − dense| is 0.679 at rank 0 and 0.167 at rank 512, so rank
+closes **75% of the output gap**; rank 0 vs 512 differ by 0.737, ruling out a bypassed `forward`.
+The knob recovers the weights and the outputs and **none** of the task success.
+
+**Break-even is rank 247.** 2:4 removes 254M weights; the bank is `R·(d_in+d_out)` per layer, so
+above rank 247 it costs more memory than the pruning saved (rank 512 is a net **+241M** vs dense).
+Every rank in the useful range ≤247 scores 0/20, so there is no rank that both recovers success and
+saves memory on this policy.
+
+**Why it worked for them.** They report rank 500 recovering ~50% on OpenVLA-7B, whose layers are
+~4096 wide — about 12% of full rank. Ours is rank 512 on ~960-wide layers, **53% of full rank, five
+times more relative correction, for zero recovery.** The difference is the model, not the rank: a
+500M policy has no redundancy to spare once half its weights are gone. Their own flat-spectrum
+mechanism predicts this.
+
+Incidental: rank 8 already costs +57 ms for a bank of 8M params, so the correction is
+**launch-overhead-bound, not FLOP-bound** — 526 extra tiny matmuls.
+
+### B3, partly answered (seed 8000, 10 tasks, n=20)
+
+Delay tolerance, points of success lost per tick, d=4 → d=8: min −3.8, Q1 −1.6, **median 0.6**,
+Q3 2.8, max 5.0, IQR 4.4.
+
+**G-2 PASS: task 0 (2.5 pts/tick) sits inside the IQR**, so the project's single-task results are
+not built on an outlier, and B3 narrows to a caveat about success *level* rather than delay
+tolerance. **G-3 fails though: 0 of 10 tasks resolve at p<0.05 and 4 of 10 have a negative slope**
+(success rose with delay). At n=20 the d=4→d=8 bracket is inside the noise band for most of the
+suite, so the IQR is an upper bound on the spread, not an estimate. Do not quote a ratio from it.
+
 ### Hosting and switching (measured: `analysis/hosting_switching.py`)
 
 Switch cost, 526 layers, CPU — order of magnitude only, but the gap survives porting:

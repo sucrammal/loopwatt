@@ -69,9 +69,14 @@ def main(path):
     print(f"\n  G-1 SPREAD of delay tolerance (points of success lost per tick):")
     print(f"      min {vals[0]:.1f}   Q1 {q1:.1f}   median {med:.1f}   Q3 {q3:.1f}   "
           f"max {vals[-1]:.1f}   IQR {q3 - q1:.1f}")
-    if vals[0] != 0:
-        print(f"      max/min ratio {vals[-1] / vals[0] if vals[0] > 0 else float('inf'):.1f}x "
+    if vals[0] > 0:
+        print(f"      max/min ratio {vals[-1] / vals[0]:.1f}x "
               f"-- the two-task estimate was 8x (spatial ~12, object ~1.5 pts/tick)")
+    else:
+        neg = sum(1 for v in vals if v < 0)
+        print(f"      no max/min ratio: {neg} of {len(vals)} tasks have a NEGATIVE slope (success "
+              f"rose with delay),\n      which at n=20 means d=4 vs d=8 sits inside the noise band "
+              f"for much of the suite.")
 
     print(f"\n  G-2 IS TASK 0 TYPICAL? its slope {slopes.get(0, float('nan')):.1f} against the "
           f"IQR [{q1:.1f}, {q3:.1f}]:")

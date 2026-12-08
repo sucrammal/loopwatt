@@ -409,6 +409,58 @@ actually couples.
   quantization-sensitive than 7B) and by weight-only vs weight-and-activation, so read it as a measure
   of what their calibration buys and not as a refutation.
 
+  **GLUESTICK's rank is DEAD on SmolVLA (2026-12-08), and the reason is arithmetic.** Seed 7000,
+  n=20, d=0, `sim/run_gluestick_sweep.sh` → `analysis/gluestick_sweep.py`.
+
+  | rank | success | L_med ms | vs dense |
+  |---|---|---|---|
+  | dense | 15/20 (75%) | 314.9 | reference |
+  | 0 (pruned) | 0/20 | 319.8 | 15–0, **p=0.0001** |
+  | 8 | 0/20 | 376.7 | 15–0, **p=0.0001** |
+  | 32 | 0/20 | 384.5 | 15–0, **p=0.0001** |
+  | 128 | 0/20 | 418.0 | 15–0, **p=0.0001** |
+  | 512 | 0/20 | 547.9 | 15–0, **p=0.0001** |
+
+  **G-1 FAIL** — every rank sits at the pruned floor, so there is no intermediate operating point and
+  rank is a switch, not a dial. **G-2 PASS** — rank costs 228.1 ms end to end, monotone, 4.56 control
+  ticks. **G-3 FAIL** — every `E_succ` is infinite because p=0.
+
+  **This is NOT a bug: the correction demonstrably works.** Frozen observation, identical sampling
+  noise, CPU: mean |action − dense| is **0.679 at rank 0 and 0.167 at rank 512**, so the correction
+  closes **75% of the output gap** — and rank 0 vs rank 512 differ by 0.737, which rules out a
+  bypassed `forward`. So the knob recovers the weights and the policy's *outputs*, and recovers
+  **none** of the task success. That is the standing warning about self-consistency metrics
+  (`knob_screen.py`: "a SMALL deviation proves nothing... it cannot tell a good action from a
+  confident wrong one") landing exactly as written — 75% of the deviation closed, 0 of 15 episodes
+  back.
+
+  **The arithmetic that kills it.** 2:4 removes 254M weights across the 526 layers. The correction
+  bank is `R·(d_in + d_out)` per layer, so **break-even is rank 247** — above that the bank costs more
+  memory than the pruning saved (rank 512's bank is 495M params, a net **+241M** against dense). Every
+  rank inside the useful range ≤247 scores 0/20. **So on this policy there is no rank that both
+  recovers success and saves memory**, and the ranks that might recover (near full rank, which
+  reconstructs dense exactly) are not compression at all.
+
+  **Why it works for them and not for us, which sharpens their own mechanism.** They report rank 500
+  recovering ~50% of lost success on OpenVLA-7B, whose layers are ~4096 wide — so rank 500 is ~12% of
+  full rank. Ours is rank 512 on ~960-wide layers = **53% of full rank, five times more relative
+  correction, for zero recovery.** So the difference is not rank, it is the model: their flat-spectrum
+  finding says VLA signal is spread across all directions, and a 500M policy has no redundancy to
+  spare once half its weights are gone. Their mechanism, taken to its conclusion, predicts our result.
+
+  Incidental and worth knowing: rank 8 already costs **+57 ms** over rank 0 for a bank of only 8M
+  params. The correction's cost is **launch-overhead-bound, not FLOP-bound** — it is 526 extra tiny
+  matmuls — so its measured cost is far worse than its FLOP count suggests on this hardware.
+
+  **B3, partly answered (2026-12-08).** All 10 `libero_spatial` tasks at d=4 and d=8, n=20, seed 8000,
+  `analysis/task_distribution.py`. Delay tolerance in points of success lost per tick: min −3.8, Q1
+  −1.6, **median 0.6**, Q3 2.8, max 5.0, IQR 4.4. **G-2 PASS: task 0 (2.5 pts/tick) sits inside the
+  IQR**, so the project's single-task results are not built on an outlier task, and B3 narrows to a
+  caveat about success *level*. **But G-3 fails: 0 of 10 tasks resolve at p<0.05, and 4 of 10 have a
+  negative slope** (success rose with delay). At n=20 the d=4→d=8 bracket is inside the noise band for
+  most of the suite, so the IQR is an **upper bound** on the true spread, not an estimate of it. Do
+  not quote a max/min ratio from it.
+
   **The critique we can make, priced (`analysis/acttune_budget.py`):** a percentage latency budget
   cannot see a quantisation boundary. **13 of our 24 measured states cross a delay step inside
   ActTune's own +10% budget**, worst case +40.0% of `E_succ` (`MODE_50W_gpu816 native`, 4.2 ms of

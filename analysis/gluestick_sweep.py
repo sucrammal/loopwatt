@@ -81,8 +81,13 @@ def load(path):
             rank = None
         elif "r" in tag.split("sp")[-1]:
             rank = int(tag.rsplit("r", 1)[1])
+        elif tag.startswith("sp"):
+            # The runner emits `--rank 0` as a bare `sp2:4` tag, because the rank suffix is dropped
+            # when rank is falsy. That cell IS the rank-0 endpoint -- the pruned model with no
+            # correction -- and G-1 cannot be graded without it.
+            rank = 0
         else:
-            continue                        # a bare sparsity cell: not part of this sweep
+            continue                        # a quantization cell: not part of this sweep
         succ[rank][int(r["episode"])] = int(r["success"])
         if r["lat_med_ms"]:
             lats[rank].append(float(r["lat_med_ms"]))
