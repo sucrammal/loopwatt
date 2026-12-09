@@ -669,7 +669,7 @@ actually couples.
   |---|---|---|---|---|
   | task 8, T_a=20 | 34/50 (68%) | 17/50 (34%) | **−34.0** | 19–2, **p=0.0002** |
   | task 8, T_a=10 | 30/50 (60%) | 18/50 (36%) | **−24.0** | 17–5, **p=0.0169** |
-  | task 3 (control), T_a=20 | 39/50 (78%) | 28/49 (57%) | **−20.9** | 8–1, **p=0.0391** |
+  | task 3 (control), T_a=20 | 39/50 (78%) | 26/50 (52%) | **−26.0** | 9–1, **p=0.0215** |
 
   **The checkpoint SHIPS `num_steps=10`.** Our harness defaults to `--k 1`, so the project has been
   running off the designed configuration the whole time — and the designed configuration is the one
@@ -680,10 +680,11 @@ actually couples.
   to suit it; it is actively harmful. So K costs **2.1× latency (L_med 309.8 → 784.3 ms)** and
   *returns negative accuracy*.
 
-  **G-2 INCONCLUSIVE, and that is the informative part.** The one-object control loses 20.9 points
-  too, and the 13.1-point difference against the symmetric task sits inside the 14-point n=50 band.
-  **So the harm is not about multimodality** — it happens without interchangeable targets. Whatever
-  multi-step sampling is doing wrong here, it is doing it generally.
+  **G-2 INCONCLUSIVE, and that is the informative part.** The one-object control loses **26.0
+  points** too, and the 8.0-point difference against the symmetric task sits well inside the
+  14-point n=50 band. **So the harm is not about multimodality** — it happens with no
+  interchangeable targets at all. Whatever multi-step sampling is doing wrong here, it is doing it
+  generally, which is why the pending RTC control matters more than the symmetry question did.
 
   **G-3 FAIL: the T_a optimum does NOT move with task structure.** T_a=20 stays ahead of T_a=10
   (+8.0 pts, p=0.5034, unresolved) even across a hard subgoal boundary, where committing 20 actions
