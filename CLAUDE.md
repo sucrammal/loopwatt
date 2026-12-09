@@ -669,7 +669,7 @@ actually couples.
   |---|---|---|---|---|
   | task 8, T_a=20 | 34/50 (68%) | 17/50 (34%) | **−34.0** | 19–2, **p=0.0002** |
   | task 8, T_a=10 | 30/50 (60%) | 18/50 (36%) | **−24.0** | 17–5, **p=0.0169** |
-  | task 3 (control), T_a=20 | 39/50 (78%) | 26/50 (52%) | **−26.0** | 9–1, **p=0.0215** |
+  | task 3 (control), T_a=20 | 39/50 (78%) | 26/50 (52%) | **−26.0** | 17–4, **p=0.0072** |
 
   **The checkpoint SHIPS `num_steps=10`.** Our harness defaults to `--k 1`, so the project has been
   running off the designed configuration the whole time — and the designed configuration is the one
