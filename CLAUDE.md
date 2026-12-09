@@ -526,7 +526,7 @@ actually couples.
   real risk here). **Design note: if running half precision, fp16 strictly dominates bf16 on this
   model** — same speed, less deviation. That is free numerical margin, not a speedup.
 
-  ### Phase-conditioned delay: the controller works, and the hardware is what bounds it (2026-12-08)
+  ### Phase-conditioned delay: RETRACTED (2026-12-08). The treatment never applied.
 
   `sim/run_phase_delay.sh` with `PHASE_LIST`/`SEED` → `sim/results/phase_retreat.csv` →
   `analysis/phase_delay_grade.py`. n=50, seed 9000, `libero_spatial[0]`, paired on initial state.
@@ -801,6 +801,42 @@ exposure and white balance locked by `robot/camsettings.sh`.
 
 ## Data and results
 
+### Experiment index — claim → data → grader
+
+**Every claim in this file regenerates from one row of this table.** Run the grader; don't trust the
+prose. `sim/results/*.csv` are LIBERO rollouts (one row per episode); `results/*.csv` are board
+measurements. All sim CSVs are `libero_spatial[0]` unless the suite column says otherwise, which is
+bottleneck **B3**.
+
+| claim | runner | data (rows) | grader |
+|---|---|---|---|
+| **T_a=20 is the headline, −38% `E_succ`** | `sim/run_staleness_split.sh` | `staleness_split.csv` (450, seed 5000) + `ta_harden.csv` (50, seed 9500) + `phase_horizon.csv` | **`analysis/ta_harden.py`** ← start here |
+| the ramp-vs-lag split (d and T_a are not interchangeable) | `sim/run_staleness_split.sh` | `staleness_split.csv` (450) | `analysis/staleness_split.py` |
+| T_a sweep, does the horizon move the power optimum | `sim/run_chunk_sweep.sh` | `chunk_sweep.csv` (200, seed 4000) | `analysis/chunk_sweep.py` |
+| sparsity + quantization are cliffs, not dials | `sim/run_compress_screen.sh` | `compress_screen.csv` (200, seed 6000) | `analysis/compress_screen.py` |
+| GLUESTICK rank sweep (self-consistency ≠ success) | `sim/run_gluestick_sweep.sh` | `gluestick_sweep.csv` (120, seed 7000) | `analysis/gluestick_sweep.py` |
+| **B3: delay tolerance across 10 tasks** | `sim/run_task_distribution.sh` | `task_distribution.csv` (400, tasks 0–9, seed 8000) | `analysis/task_distribution.py` |
+| delay intolerance is NOT grasp precision | `sim/run_push_task.sh` | `push_task.csv` (200, `goal[5]`, seed 11000) | `analysis/push_task.py` |
+| second task sanity (`object[0]`) | `sim/run_second_task.sh` | `second_task.csv` (200, seed 3000) | — (read via `task_distribution.py` refs) |
+| phase-conditioned delay — **RETRACTED, vacuous** | `sim/run_phase_delay.sh` | `phase_delay.csv` (60) + `phase_retreat.csv` (150, seed 9000) | **`analysis/phase_delay_grade.py`** (has the G-0 exposure gate) |
+| phase-conditioned horizon — negative | `sim/run_phase_horizon.sh` | `phase_horizon.csv` (200, seed 9500) | `analysis/phase_horizon_grade.py` |
+| the operating point / `E_succ` frontier | `bench/run_grid.sh`, `bench/run_rail_grid.sh` | `results/smolvla_feasibility.csv` (125) | `analysis/e_succ_frontier.py`, `analysis/slack_value.py` |
+| ActTune's latency budget, priced | — | `results/smolvla_feasibility.csv` | `analysis/acttune_budget.py` |
+| P1 hardware grid (diffusion policy, pre-pivot) | `bench/run_overnight.sh` | `results/chunk_bench.csv` (1238) | `analysis/grid_report.py` + **`analysis/grid_defects.py`** |
+| website clips | `sim/record_videos.sh` | `website_videos.csv` (6) → `sim/out/videos/website/` | — |
+
+**Shared helpers, use rather than re-implement:** `analysis/stats.py` (`mcnemar`, `wilson` — the
+only copies; seven duplicates were consolidated after proving byte-identical output),
+`analysis/e_succ_frontier.py` (arm-energy constants `E_ARM_OK_J`, `E_ARM_FAIL_J`, `STEPS_OK`,
+`STEPS_FAIL`), `analysis/slack_value.py::cells` (reads the power table), `analysis/grid_defects.py`
+(board filtering and the three declared defects).
+
+**Dead weight, do not build on:** `fp16_check.csv` is **empty** (0 rows). `async_check.csv`,
+`seedcheck_1.csv`, `seedcheck_2.csv` (3 rows each) and `knob_screen.csv` (9) are pilots superseded by
+the 200-row sweeps. `aligned_hold.csv` (40) and `video_runs.csv` (10) have no grader. Keep or delete,
+but do not cite.
+
+
 - **Datasets and checkpoints live on the Hugging Face Hub under the private `loopwatt` org, never in
   git.** They are private because people move through the background of the overhead camera.
 - Small result CSVs are committed. Large raw traces go in `results/raw/` (git-ignored).
@@ -846,6 +882,25 @@ These are not style preferences. Each one is here because its absence cost us a 
 ---
 
 ## Code
+
+### Where the code lives
+
+| directory | what it is | entry point |
+|---|---|---|
+| `sim/` | LIBERO rollouts. **`libero_rollout.py` is the single harness** every sim result comes from — compression, delay, horizon, phases, video, all flags on one script. `run_*.sh` are thin pre-stated-gate wrappers around it. | `sim/libero_rollout.py --help` |
+| `analysis/` | Graders. One script per claim, stdlib-only, each with a docstring saying what it compares against and what it cannot see. | the table above |
+| `bench/` | On-board measurement (AGX/Nano): latency, power rails, clocks. Needs the board and `/tmp/lw_gpu.lock`. | `bench/run_grid.sh` |
+| `results/` | Board measurements (committed, small). | `smolvla_feasibility.csv` |
+| `sim/results/` | Rollout CSVs, one row per episode (committed). | — |
+| `export/`, `runtime/`, `jetson/` | TensorRT export and the ONNX/TRT runtime path for the P1 diffusion policy. **Pre-pivot**; not on the SmolVLA path. | `export/` |
+| `robot/` | SO-100 hardware: follower config, calibration, teleop capture. **Pre-pivot.** | — |
+| `../LoopWatt-documentation/` | The LaTeX write-ups (`proposal/`, `p1-progress/`, `p2-wan-update/`, `p3-evaluation/`). **Hypothesis numbering is the proposal's**, not P2's. | `proposal/proposal.tex` |
+
+**The one file to read first is `sim/libero_rollout.py`.** Its `act()` docstring records the RTC
+prefix-slicing trap (a per-phase horizon must slice the prefix at the horizon the *previous* chunk
+ran at), and its dtype block records why half precision goes through `torch.autocast` rather than a
+weight cast.
+
 
 The repo's existing style is good; match it rather than inventing a new one.
 
