@@ -41,8 +41,9 @@ import collections
 import csv
 import statistics
 import sys
-from math import comb, sqrt
 
+
+from stats import mcnemar, wilson
 from e_succ_frontier import (E_ARM_FAIL_J, E_ARM_OK_J, STEPS_FAIL, STEPS_OK, SUCCESS_N,
                              success_rate)
 from slack_value import cells as power_cells
@@ -52,24 +53,6 @@ TA = 10
 LAT_SPAN_GATE_MS = 10.0   # G-2: a fifth of one control tick
 FLOOR_J = 0.024 * 8       # the 0.024 W replicate floor over one 8-chunk successful attempt
 D_REF = 2                 # the lowest measured delay point; the multiplier is relative to it
-
-
-def mcnemar(a, b):
-    eps = sorted(set(a) & set(b))
-    ab = sum(1 for e in eps if a[e] and not b[e])
-    ba = sum(1 for e in eps if b[e] and not a[e])
-    n, k = ab + ba, min(ab, ba)
-    p = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n) if n else 1.0
-    return p, ab, ba
-
-
-def wilson(k, n, z=1.96):
-    if not n:
-        return 0.0, 1.0
-    p, den = k / n, 1 + z * z / n
-    c = (p + z * z / (2 * n)) / den
-    h = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
-    return max(0.0, c - h), min(1.0, c + h)
 
 
 def load(path):
@@ -114,7 +97,7 @@ def main(path, power_path="results/smolvla_feasibility.csv"):
         def cmp(other):
             if other not in succ or other == r:
                 return "(reference)"
-            p, ab, ba = mcnemar(succ[other], v)
+            p, ab, ba, _ = mcnemar(succ[other], v)
             return f"{ab}-{ba} disc, p={p:.4f}" + ("*" if p < 0.05 else " ")
         print(f"  {label:>6} {str(k) + '/' + str(n):>9} {100 * k / n:>5.0f}% "
               f"[{100 * lo:>5.1f},{100 * hi:>5.1f}] {lat.get(r, float('nan')):>9.1f} "

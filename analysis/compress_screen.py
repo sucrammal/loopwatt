@@ -37,29 +37,12 @@ RUN: python3 analysis/compress_screen.py sim/results/compress_screen.csv
 import collections
 import csv
 import sys
-from math import comb, sqrt
+
+
+from stats import mcnemar, wilson
 
 G_LO, G_HI = 0.10, 0.90   # G-A band, as fractions of the DENSE rate
 KNEE_FRAC = 0.50          # G-C: the largest sparsity holding this share of dense success
-
-
-def mcnemar(a, b):
-    """Exact two-sided paired test. a, b are {episode: 0|1}."""
-    eps = sorted(set(a) & set(b))
-    ab = sum(1 for e in eps if a[e] and not b[e])
-    ba = sum(1 for e in eps if b[e] and not a[e])
-    n, k = ab + ba, min(ab, ba)
-    p = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n) if n else 1.0
-    return p, ab, ba, len(eps)
-
-
-def wilson(k, n, z=1.96):
-    if not n:
-        return 0.0, 1.0
-    p, den = k / n, 1 + z * z / n
-    c = (p + z * z / (2 * n)) / den
-    h = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
-    return max(0.0, c - h), min(1.0, c + h)
 
 
 def order(tag):

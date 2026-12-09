@@ -18,17 +18,11 @@ import collections
 import csv
 import statistics
 import sys
-from math import comb
+
+
+from stats import mcnemar
 
 D_LO, D_HI = 4, 8
-
-
-def mcnemar(a, b):
-    eps = sorted(set(a) & set(b))
-    ab = sum(1 for e in eps if a[e] and not b[e])
-    ba = sum(1 for e in eps if b[e] and not a[e])
-    n, k = ab + ba, min(ab, ba)
-    return (min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n) if n else 1.0), ab, ba
 
 
 def main(path):
@@ -51,7 +45,7 @@ def main(path):
                   f"d={D_HI} {'ok' if b else 'MISSING'})")
             continue
         ra, rb = sum(a.values()) / len(a), sum(b.values()) / len(b)
-        pv, ab, ba = mcnemar(a, b)
+        pv, ab, ba, _ = mcnemar(a, b)
         slope = 100 * (ra - rb) / (D_HI - D_LO)
         slopes[t] = slope
         if pv < 0.05:

@@ -25,33 +25,15 @@ RUN: python3 analysis/phase_horizon_grade.py sim/results/phase_horizon.csv
 import collections
 import csv
 import sys
-from math import comb, sqrt
+
 
 sys.path.insert(0, "analysis")
+from stats import mcnemar, wilson
 from e_succ_frontier import E_ARM_OK_J, E_ARM_FAIL_J, STEPS_OK, STEPS_FAIL   # noqa: E402
 from slack_value import cells as power_cells                                 # noqa: E402
 
 DT = 50.0
 FLOOR_J = 0.024 * 8          # 0.024 W replicate floor over one 8-chunk successful attempt
-
-
-def mcnemar(a, b):
-    eps = sorted(set(a) & set(b))
-    ab = sum(1 for e in eps if a[e] and not b[e])
-    ba = sum(1 for e in eps if b[e] and not a[e])
-    n, k = ab + ba, min(ab, ba)
-    p = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n) if n else 1.0
-    return p, ab, ba, len(eps)
-
-
-def wilson(k, n, z=1.96):
-    if not n:
-        return 0.0, 1.0
-    p = k / n
-    den = 1 + z * z / n
-    c = (p + z * z / (2 * n)) / den
-    h = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
-    return max(0.0, c - h), min(1.0, c + h)
 
 
 def e_per_step(s, ta):

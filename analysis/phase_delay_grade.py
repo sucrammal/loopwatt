@@ -33,7 +33,9 @@ RUN: python3 analysis/phase_delay_grade.py sim/results/phase_retreat.csv
 import collections
 import csv
 import sys
-from math import comb, sqrt
+
+
+from stats import mcnemar, wilson
 
 # Mean share of the episode, measured over the 60 episodes in sim/results/phase_delay.csv.
 SHARE = {"reach": 64.2, "retreat": 22.9, "place": 6.7, "grasp": 4.0, "transport": 1.8,
@@ -43,25 +45,6 @@ PILOT = {"none": (9, 10), "all": (0, 10), "reach": (0, 10), "place": (6, 10),
          "grasp": (9, 10), "transport": (9, 10)}
 SWITCH_STABILISE_MS = 441.0      # devfreq clock change, measured n=40 in P1's G3
 DT_MS = 50.0
-
-
-def mcnemar(a, b):
-    eps = sorted(set(a) & set(b))
-    ab = sum(1 for e in eps if a[e] and not b[e])
-    ba = sum(1 for e in eps if b[e] and not a[e])
-    n, k = ab + ba, min(ab, ba)
-    p = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n) if n else 1.0
-    return p, ab, ba, len(eps)
-
-
-def wilson(k, n, z=1.96):
-    if not n:
-        return 0.0, 1.0
-    p = k / n
-    den = 1 + z * z / n
-    c = (p + z * z / (2 * n)) / den
-    h = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
-    return max(0.0, c - h), min(1.0, c + h)
 
 
 def main(path):
