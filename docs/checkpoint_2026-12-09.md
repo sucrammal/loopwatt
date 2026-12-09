@@ -59,7 +59,7 @@ across three documents.
 
 | | status | evidence |
 |---|---|---|
-| **H1** (coupling) | **mechanism supported, magnitude negligible.** Not a falsification — a measurement that the effect is real and too small to build on. | The `E_succ`-optimal state moves with K across **4 distinct winning states** (K=1 → `MAXN_gpu1300_emccap2133`; K=2,4,10 → three others). But per-chunk tuning instead of per-success tuning costs **+0.4%** of `E_succ`. `analysis/e_succ_frontier.py` |
+| **H1** (coupling) | **not supported on the delay/power axis. Revised twice on 2026-12-09 — see the addendum.** | Measured paired, one seed, shared initial states, n=50/arm: d=2 36/50 (72%) vs d=4 38/50 (76%), 4–2 discordant, **p=0.6875**. On those rates the per-chunk optimum and the per-success optimum are **the same state** (`MAXN_gpu408`), so the decoupling gap is **+0.0%**. The earlier +0.4% rested on an unverifiable hardcoded curve; a +48.9% figure I reported in between was an artifact of pooling success across files. `analysis/e_succ_frontier.py`, `sim/run_h1_confirm.sh` |
 | **H1** (phase part) | **not supported, and now explained.** | Phase-conditioned delay: duty cycle **0.0%** at n=50 after the exposure gate. Phase-conditioned horizon: the one major phase that could carry it (`reach`, 73.9% of a success) resolves *worse* (29/50 vs 39/50, p=0.0414). `analysis/phase_delay_grade.py`, `analysis/phase_horizon_grade.py` |
 | **H2** (savings) | **supported for one knob, by a mechanism the proposal did not anticipate.** | `T_a=20` vs `T_a=10`: `E_succ` 484 → 300 J, −38.0%, and the accuracy half resolves at p=0.0070 over n=100 paired. But the saving comes from **fewer failed attempts**, not from a smarter power state. `analysis/ta_harden.py` |
 | **H3** (no cost to success) | **inverted, in our favour.** | The winning configuration does not merely stay within δ of Static-Max — it *raises* success 63% → 79%. H3 was written as a constraint to satisfy and turned out to be a direction of improvement. |
@@ -120,7 +120,7 @@ sparsity is unstructured, which no kernel on this board exploits.
 At the project's own operating point (`T_a=20`, p=0.79, `MAXN_gpu408 trt_fp16_expert`), the SoC
 accounts for **69 J of a 300 J `E_succ` — 22.9%. arm:SoC = 3.37:1.** Every SoC-side optimisation is
 diluted ~4.4× before it reaches the metric the proposal commits to. This single number explains why
-H1 is worth +0.4% and why the one knob that *did* work (`T_a`) works by changing the **success
+H1 is worth +0.0% and why the one knob that *did* work (`T_a`) works by changing the **success
 rate** rather than the power draw.
 
 **Adopting the headline makes this bottleneck worse, which is worth saying plainly.** A longer
@@ -310,7 +310,7 @@ failure mode the experiment index in `CLAUDE.md` now exists to prevent.
 
 These are the ones an advisor or reviewer could settle faster than we could internally.
 
-1. **Is a +0.4% decoupling gap a publishable negative for H1, or a dead hypothesis?** We can measure
+1. **Is a +0.0% decoupling gap a publishable negative for H1, or a dead hypothesis?** We can measure
    it precisely; we cannot judge whether the venue treats "the coupling is real and worth 0.4%" as a
    contribution or as a null. This decides whether the paper leads with H1 or drops it.
 
@@ -338,3 +338,74 @@ These are the ones an advisor or reviewer could settle faster than we could inte
 *Every number in this review regenerates from a committed CSV via a script in `analysis/`; see the
 experiment index in `CLAUDE.md`. Two numbers from previous write-ups were retracted during this
 audit and are named in the executive summary.*
+
+---
+
+## Addendum (2026-12-09, late) — four more results, three retractions, one bug
+
+Written after the body above. Everything here was measured the same day and changes it.
+
+### H1 is dead on both axes, and my own correction to it was wrong too
+
+The body reported H1 as "mechanism supported, magnitude negligible, +0.4%". During the audit I
+found that the `+0.4%` came from a hardcoded success-vs-delay table in `e_succ_frontier.py` that
+**reproduces from no committed CSV**. I replaced it with rates pooled across files and reported the
+gap as **+48.9%** — H1 reversed from negligible to large.
+
+**That was an artifact and it is retracted.** Those files differ in seed, horizon, RTC schedule and
+initial states; pooling success across them manufactures a gradient. Measured properly — both arms
+at n=50, one seed, shared initial states, paired, plumbing verified (`delay_ms` 100/200,
+`mean_staleness` 6.42/8.40, `chunk_d` uniformly 2 and 4) — **d=2 is 72% and d=4 is 76%, 4–2
+discordant, p=0.6875.** The per-chunk and per-success optima are the same state. **Gap = +0.0%.**
+
+So H1 has **no support on either axis tested**: phase-conditioned control has a 0.0% duty cycle,
+and the delay/power coupling is indistinguishable from zero. That is a materially weaker position
+than the body of this review describes.
+
+**The rule this cost, now enforced in code:** a success-vs-delay curve may only be built from cells
+sharing a seed, a horizon, a schedule and their initial states. We do not have one spanning more
+than two adjacent delays.
+
+### More denoising steps HURT, 20–34 points, resolved in all three cells
+
+`libero_10[8]` (two identical moka pots) and `libero_10[3]` (one object, control), d=2, n=50 paired:
+
+| cell | K=1 | K=10 | Δ | paired |
+|---|---|---|---|---|
+| task 8, T_a=20 | 68% | 34% | −34.0 | 19–2, p=0.0002 |
+| task 8, T_a=10 | 60% | 36% | −24.0 | 17–5, p=0.0169 |
+| task 3 (control) | 78% | 52% | −26.0 | 17–4, p=0.0072 |
+
+**The checkpoint ships `num_steps=10`; we have always run K=1.** The designed setting is the one
+that loses. The one-object control loses nearly as much, so **the harm is not about
+multimodality**. Whether it survives with guidance off is being measured (`run_k_rtc_control.sh`);
+if it collapses, the harm is a lerobot-RTC interaction and every K result in the repo was measured
+under it.
+
+### H5 survives: delay tolerance is about coupling, not episode length
+
+`libero_10[3]`, ~360-step episodes — the longest in the project — with the object **held
+throughout**: d=4→8 slope **+2.5 pts/tick**, identical to `libero_spatial[0]`'s 2.5 at a quarter
+the episode length, and far from the pushing task's 11.5. Episode length is not the driver.
+*Caveat: the curve is non-monotone (d=4 90% > d=2 78%), so quote it as "flat to d=8".*
+
+### The T_a headline survives and now looks task-independent
+
+`T_a=20` stays ahead of `T_a=10` on `libero_10[8]` (+8.0 pts) **even across a hard subgoal
+boundary**. Good for the recommendation — the −38% generalises — and one more place H1's
+"optimal settings differ by phase/task" finds no support.
+
+### A bug: `--rtc off` was broken for every run after the phase-horizon change
+
+`QueuedPolicy.act` took `(batch, d)` while `RtcPolicy.act` took `(batch, d, ta)`. Every `--rtc off`
+run died with a `TypeError`, and no sweep caught it because every sweep used `--rtc guided`. Fixed
+to accept `ta` and **refuse** a mid-episode change rather than ignore one.
+
+### Retraction tally for this review
+
+Four numbers in the body did not survive the same day they were written: the pushing task's 270 J
+(wrong arm constants), its "earlier optimum" claim (both tasks want d=2), H1's +0.4% → +48.9% →
+**+0.0%**, and the 3.1% compute ceiling (now conditional, pending the pooled d=0 cell). Every one
+was a figure stated or derived without a paired same-seed measurement behind it. **That is the
+single most useful finding of the day about how this project should work**, and it is why
+`CLAUDE.md` now carries an experiment index mapping every claim to the grader that regenerates it.
