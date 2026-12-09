@@ -703,7 +703,30 @@ actually couples.
   the defensible statement is *"the compute-side budget is between 2% and 22% and we cannot yet
   tell which"* — **not** "a kernel buys nothing".
 
-  ### K does not just fail to help — MORE denoising steps HURT, 20–34 points (2026-12-09)
+  ### H1 has no support on EITHER axis: the decoupling gap is +0.0% (2026-12-09)
+
+  The phase axis was already closed (duty cycle **0.0%** at n=50 after the exposure gate). The
+  delay/power axis is now closed too, and getting there took two retractions of my own.
+
+  | claim | basis | status |
+  |---|---|---|
+  | +0.4% | hardcoded success curve in `e_succ_frontier.py` | **reproduces from no CSV** |
+  | +48.9% | success pooled ACROSS FILES (80% at d=2 from n=20 here, 65% at d=4 from n=170 there) | **artifact, retracted** |
+  | **+0.0%** | `sim/run_h1_confirm.sh`: both arms n=50, ONE seed, SHARED initial states, paired | **the defensible number** |
+
+  Measured: **d=2 36/50 (72%) against d=4 38/50 (76%), 4–2 discordant, p=0.6875** — d=2 is four
+  points *below* d=4 and the contrast does not resolve. Plumbing verified before interpreting, per
+  the pre-stated gate: `delay_ms` 100 vs 200, `mean_staleness` 6.42 vs 8.40, `chunk_d` uniformly 2
+  and 4, `stall_steps` 2.0 vs 4.0. On those rates **the per-chunk optimum and the per-success
+  optimum are the same state** (`MAXN_gpu408`), so there is nothing for joint tuning to recover.
+
+  **THE RULE THIS COST, now enforced in `e_succ_frontier.py`: a success-vs-delay curve may only be
+  built from cells sharing a seed, a horizon, a schedule and their initial states.** Pooling across
+  files manufactures a gradient. We do not currently have such a curve spanning more than two
+  adjacent delays, so `SUCCESS_RATE` is a labelled two-point anchor and both wrong curves are kept
+  beside it as `SUCCESS_LEGACY` and `SUCCESS_POOLED_RETRACTED` so neither gets reintroduced.
+
+  ### RETRACTED as a policy property: the K harm is an RTC INTERACTION (2026-12-09)
 
   `sim/run_multimodal.sh` → `analysis/multimodal.py`. `libero_10[8]` "put both moka pots on the
   stove" has **two identical interchangeable targets**, which is the condition a short sampler
@@ -741,14 +764,42 @@ actually couples.
 
   **G-4: no interaction.** K harms about equally at both horizons, so the two knobs are separable.
 
-  **PROVISIONAL, pending one control.** Every cell above ran `--rtc guided`, which is **lerobot's**
-  inference-time Jacobian guidance (`lerobot.policies.rtc`, via `policy.init_rtc_processor()`), not
-  ours. Guidance is applied *at each integration step*, so K=10 plausibly receives ~10× the
-  guidance pressure of K=1 — which would explain harm that is uniform across tasks. If the gap
-  collapses with `--rtc off`, the finding is "RTC guidance degrades multi-step sampling" and every K
-  result in this repo was measured under that interaction. `sim/run_k_rtc_control.sh` settles it;
-  verified first that the flag reaches the sampler (latency scales 2.5×) and that no episode
-  terminates early (failures all at `max_steps=602`, successes ~380).
+  **THE CONTROL CAME BACK AND THE GAP COLLAPSES. `sim/run_k_rtc_control.sh`, same task, same seed,
+  n=50 paired, `--rtc off`:**
+
+  | | K=1 | K=10 | Δ | paired |
+  |---|---|---|---|---|
+  | RTC **guided** | 34/50 (68%) | 17/50 (34%) | −34.0 | 19–2, p=0.0002 |
+  | RTC **off** | 20/50 (40%) | 16/50 (32%) | **−8.0** | 15–11, **p=0.5572** |
+
+  **So "more denoising steps hurt" is RETRACTED as a property of the policy.** Without guidance the
+  K effect is 8 points and does not resolve. The 20–34 point harm is an interaction between
+  **lerobot's** RTC guidance (`lerobot.policies.rtc`) and multi-step sampling — guidance is applied
+  at each integration step, and L_med confirms the pressure scales with it (K=10: 570.6 ms unguided
+  against 738.1 ms guided).
+
+  **Read the same data the other way and it becomes the most useful result of the day — what
+  guidance is WORTH, per step count:**
+
+  | | RTC off | RTC guided | guidance buys | paired |
+  |---|---|---|---|---|
+  | **K=1** | 20/50 (40%) | 34/50 (68%) | **+28.0** | 6–20, **p=0.0094** |
+  | **K=10** | 16/50 (32%) | 17/50 (34%) | **+2.0** | 9–10, p=1.0000 |
+
+  **RTC guidance is a large resolved positive at one integration step and worth nothing at ten.**
+  At +28 points it is the single biggest positive effect measured anywhere in this project — larger
+  than the `T_a` headline — and it only works at low step counts.
+
+  **What this does to the project's K claims.** Every K cell in this repo was measured under
+  `--rtc guided`, so **"K is degenerate" must be re-read as "K is untested under a sampler that
+  works at that step count"**. The operating point is unaffected and better justified than before:
+  **K=1 with RTC guided is the best configuration measured (68%)**, beating K=1 unguided by 28
+  points and K=10 either way by 34. What changed is the reason — guidance stops working as steps
+  increase, not that the policy prefers one step.
+
+  Verified before interpreting: the flag reaches the sampler on both paths (L_med 304.3 → 570.6 ms
+  unguided, 309.7 → 738.1 ms guided) and no episode terminates early (failures all at
+  `max_steps=602`, successes ~380).
 
   ### Delay intolerance is NOT about grasp precision (2026-12-08). Hypothesis refuted.
 
