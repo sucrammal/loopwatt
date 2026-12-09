@@ -147,9 +147,12 @@ cannot be the dominant mechanism.** Note the careful reading: precision may stil
 *graspers* correctly (easy 1.5 < hard 2.5, as predicted); what it cannot do is explain 11.5. A
 second and larger factor dominates.
 
-**The practical consequence runs against power tuning.** The optimum on the pushing task is
-**d=2 at 270 J**, *earlier* than `spatial[0]`'s d=4. A flatter-curve task that would make a slow
-clock affordable does not exist in the three tasks measured.
+**The practical consequence, CORRECTED after this review was first written.** The original text
+read "the optimum on the pushing task is d=2 at 270 J, *earlier* than `spatial[0]`'s d=4". Two
+errors: the 270 J used `libero_spatial[0]`'s arm constants on a different task (correct: **362 J**),
+and `spatial[0]`'s own optimum moved to d=2 once the frontier's unverifiable success curve was
+replaced with a measured one. **Both tasks want the fastest state; the "earlier optimum" claim is
+withdrawn.** The slope finding (G-2) is unaffected — it depends on neither constant.
 
 ---
 

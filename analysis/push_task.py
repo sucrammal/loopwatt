@@ -38,11 +38,18 @@ import sys
 
 sys.path.insert(0, "analysis")
 from stats import mcnemar, wilson                                            # noqa: E402
-from e_succ_frontier import E_ARM_OK_J, E_ARM_FAIL_J, STEPS_OK, STEPS_FAIL   # noqa: E402
+from e_succ_frontier import ARM_BY_TASK                                      # noqa: E402
 from slack_value import cells as power_cells                                 # noqa: E402
 
 DT = 50.0
 TA = 20
+
+# CORRECTED 2026-12-09. G-3 below used to import E_ARM_OK_J/STEPS_OK from e_succ_frontier, which are
+# measured on `libero_spatial[0]` -- 125 J over 80 steps. This task is `libero_goal[5]`, where the
+# same quantities measure 188.3 J over 132.9 steps: the arm term was understated by 51% and the
+# episode length by 66%, so every E_succ figure G-3 printed was wrong. The arm constants are
+# task-specific and there is no default that is safe across tasks.
+E_ARM_OK_J, STEPS_OK, E_ARM_FAIL_J, STEPS_FAIL = ARM_BY_TASK["libero_goal/5"]
 REF = {"libero_spatial[0] (hard grasp, n=20)": {4: 13 / 20, 8: 11 / 20},
        "libero_object[0] (easy grasp, n=50)":   {2: 1.0, 4: 1.0, 8: .94, 12: .26}}
 
@@ -151,8 +158,12 @@ def main(path):
         print(f"      {d:>3} {d * DT:>10.0f} {w['tag']:<34} {w['lat']:>6.1f} {es:>8.0f}")
     if best:
         print(f"\n      -> cheapest overall: d={best[1]} at {best[0]:.0f} J ({best[2]}).")
-        print(f"         On libero_spatial[0] the optimum sits at d=4; if it sits LATER here, the\n"
-              f"         flatter curve genuinely buys a slower clock, which is the practical payoff.")
+        print("         CORRECTED 2026-12-09: this used to compare against 'd=4 on libero_spatial[0]'\n"
+              "         and read the pushing task's earlier optimum as a finding. Once the frontier's\n"
+              "         unverifiable success curve was replaced with the measured one, spatial[0]'s\n"
+              "         optimum moved to d=2 as well, so BOTH tasks want the fastest state and the\n"
+              "         'earlier optimum' claim is withdrawn. What survives is the slope (G-2), not a\n"
+              "         difference in where the optimum sits.")
 
 
 if __name__ == "__main__":
