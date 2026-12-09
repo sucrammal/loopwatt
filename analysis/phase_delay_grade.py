@@ -37,9 +37,13 @@ import sys
 
 from stats import mcnemar, wilson
 
-# Mean share of the episode, measured over the 60 episodes in sim/results/phase_delay.csv.
-SHARE = {"reach": 64.2, "retreat": 22.9, "place": 6.7, "grasp": 4.0, "transport": 1.8,
-         "release": 0.3}
+# Mean share of a SUCCESSFUL episode. The first version of this table averaged over ALL episodes
+# and read retreat at 22.9%, which was an artifact: a failed episode runs the full 280 steps and a
+# lost policy spends ~83 of them flailing in `retreat`, while a SUCCESSFUL episode ends at task
+# completion and reaches retreat for ~4 steps, usually 0. Averaging the two inflated retreat by
+# ~6x and produced a duty-cycle claim that does not exist. Shares below are over successes only.
+SHARE = {"reach": 73.9, "retreat": 5.0, "place": 8.2, "grasp": 5.0, "transport": 2.2,
+         "release": 0.4}
 # n=10 seed-1000 pilot (sim/results/phase_delay.csv), for the replicate check and for context.
 PILOT = {"none": (9, 10), "all": (0, 10), "reach": (0, 10), "place": (6, 10),
          "grasp": (9, 10), "transport": (9, 10)}
@@ -49,10 +53,20 @@ DT_MS = 50.0
 
 def main(path):
     cells = collections.defaultdict(dict)
+    exposed = collections.defaultdict(lambda: [0, 0])   # phase -> [episodes exposed, of successes]
     meta = {}
     for r in csv.DictReader(open(path)):
-        cells[r["phase_hi"]][int(r["episode"])] = int(r["success"])
-        meta[r["phase_hi"]] = (float(r["d_lo"]), float(r["d_hi"]))
+        ph, ok = r["phase_hi"], int(r["success"])
+        cells[ph][int(r["episode"])] = ok
+        meta[ph] = (float(r["d_lo"]), float(r["d_hi"]))
+        # Did the HIGH delay ever actually launch a chunk in this episode? `chunk_d` counts chunks
+        # by the delay they were launched under, so a cell where d_hi never appears is a cell
+        # where the treatment was never applied and whose "no difference" means nothing.
+        hi_d = int(round(float(r["d_hi"]) / DT_MS))
+        n_hi = int(dict(x.split(":") for x in r["chunk_d"].split("|") if ":" in x).get(str(hi_d), 0))
+        if n_hi:
+            exposed[ph][0] += 1
+            exposed[ph][1] += ok
     if not cells:
         print(f"no rows in {path}")
         return
@@ -65,7 +79,30 @@ def main(path):
         print("no `none` reference cell -- nothing is gradeable without it")
         return
 
-    print(f"  {'phase at d_hi':<14} {'share':>7} {'success':>10} {'rate':>6} "
+    print("  G-0 WAS THE TREATMENT EVER APPLIED? A phase the arm reaches only after the task has\n"
+          "      already ended cannot be tested by slowing it down -- the arm never gets there, the\n"
+          "      run is bit-identical to the reference, and 'no difference' is vacuous.\n")
+    print(f"    {'phase':<12} {'episodes exposed':>17} {'of which succeeded':>19} {'verdict':>28}")
+    vacuous = set()
+    for ph in sorted(cells):
+        if ph in ("none", "all"):
+            continue
+        n_exp, n_ok = exposed[ph]
+        n_succ = sum(cells[ph].values())
+        ratio = n_ok / n_succ if n_succ else 0.0
+        bad = ratio < 0.5
+        if bad:
+            vacuous.add(ph)
+        print(f"    {ph:<12} {f'{n_exp}/{len(cells[ph])}':>17} {f'{n_ok}/{n_succ}':>19} "
+              f"{('VACUOUS - not tested' if bad else 'genuinely exposed'):>28}")
+    if vacuous:
+        print(f"\n    -> G-0 FAIL for {', '.join(sorted(vacuous))}: fewer than half the SUCCESSFUL\n"
+              f"       episodes ever ran a chunk at the high delay, so those cells measure nothing.\n"
+              f"       Do not read their p-values as tolerance. Everything below excludes them.")
+    else:
+        print("\n    -> G-0 PASS: every conditioned phase was genuinely exposed.")
+
+    print(f"\n  {'phase at d_hi':<14} {'share':>7} {'success':>10} {'rate':>6} "
           f"{'95% Wilson':>16} {'discordant':>11} {'p vs none':>10}")
     verdict = {}
     for ph in sorted(cells, key=lambda p: -SHARE.get(p, 0)):
@@ -88,7 +125,7 @@ def main(path):
     # ---- G-1 ------------------------------------------------------------------------------------
     print("\n  G-1 IS THE DUTY CYCLE BIG ENOUGH? A phase is TOLERANT if it does not resolve worse")
     print("      than the all-fast reference. Sum the shares of the tolerant phases.")
-    tol = {p: s for p, (ok, s, _) in verdict.items() if ok and s}
+    tol = {p: s for p, (ok, s, _) in verdict.items() if ok and s and p not in vacuous}
     inx = {p: s for p, (ok, s, _) in verdict.items() if not ok and s}
     pilot_tol = {p: SHARE[p] for p in ("grasp", "transport")
                  if p not in verdict and p in PILOT and PILOT[p][0] / PILOT[p][1] >= 0.9}
