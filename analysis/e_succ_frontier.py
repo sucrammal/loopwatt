@@ -52,28 +52,39 @@ import sys
 from slack_value import T_CHUNK_MS, cells
 
 # ------------------------------------------------------------------------------------------------
-# THE SUCCESS CURVE. **Audited 2026-12-09; the previous hardcoded table is retained only as
-# SUCCESS_LEGACY, for the comparison below, and must not be used for a result.**
+# THE SUCCESS CURVE. **THIS FILE HAS NOW PRODUCED TWO WRONG DECOUPLING-GAP NUMBERS. READ THIS
+# BEFORE USING SUCCESS FOR ANYTHING.**
 #
-# The shipped table was commented "n=50 boundary sweep, aligned time base" and it reproduces from
-# NO committed CSV -- a search over every file, every grouping, found zero cells matching it at
-# n=50. Where a clean constant-delay comparison does exist it is optimistic: at d=4 it claims 74%
-# against **110/170 = 65% measured, Wilson [57, 71]**, so the legacy value sits outside the
-# measured interval.
+# Attempt 1, as shipped: a hardcoded table commented "n=50 boundary sweep, aligned time base". It
+# reproduces from NO committed CSV. It read 74% at d=4 and made the d=2 and d=4 power states a
+# near-tie, 354 vs 356 J, giving a decoupling gap of **+0.5%**.
 #
-# That mattered more than a 9-point correction sounds. The legacy curve made the d=2 and d=4 states
-# a near-tie (354 vs 356 J), and that tie is where the project's "+0.4% decoupling gap" came from.
-# On the measured curve the same two states are 316 vs 457 J, so **H1's decoupling gap is +44.5%,
-# not +0.5%** -- the hypothesis the whole project is built on was being reported as negligible
-# because of an unverifiable constant.
+# Attempt 2, mine, 2026-12-09: I replaced it with rates pooled ACROSS FILES -- 80% at d=2 from an
+# n=20 cell in one file, 65% at d=4 from n=170 pooled over three others. That produced a 15-point
+# gradient and a decoupling gap of **+48.9%**, and I reported H1 as reversed from negligible to
+# large. **It was an artifact.** Those files differ in seed, horizon, RTC schedule and initial
+# states, and pooling success rates across them manufactures a gradient that paired data does not
+# show.
 #
-# SUCCESS below is measured: libero_spatial[0], K=1, T_a=10, dense, CONSTANT delay only (phase- and
-# dose-conditioned cells excluded, because there the `d` column is the high delay while most chunks
-# ran at the low one -- pooling them inflates tolerance badly).
-SUCCESS_SRC = "libero_spatial[0] K=1 T_a=10 dense, constant-delay cells"
-SUCCESS_RATE = {0: .78, 2: .80, 4: .65, 5: .55, 7: .46, 8: .55, 9: .52, 20: .00}
-SUCCESS_NOBS = {0: 41, 2: 20, 4: 170, 5: 20, 7: 90, 8: 20, 9: 50, 20: 10}
-SUCCESS_LEGACY = {2: .76, 3: .74, 4: .74, 5: .62, 8: .52, 10: .44, 12: .22, 14: .04}
+# Attempt 3, the measurement that should have been made first: `sim/run_h1_confirm.sh`, both arms at
+# n=50, ONE seed, SHARED initial states, paired. Plumbing verified (delay_ms 100 vs 200,
+# mean_staleness 6.42 vs 8.40, chunk_d uniformly 2 and 4, stall_steps 2.0 vs 4.0).
+#     d=2  36/50 = 72%        d=4  38/50 = 76%        4-2 discordant, p=0.6875
+# d=2 is 4 points BELOW d=4 and the contrast does not resolve. On these rates the per-chunk optimum
+# and the per-success optimum are **the same state** (MAXN_gpu408), so the decoupling gap is
+# **+0.0%**. H1 is not merely small on the delay/power axis -- it has no support there at all.
+#
+# THE RULE THIS COST US: a success-vs-delay curve may only be built from cells that share a seed,
+# a horizon, a schedule and their initial states. Pooling across files is how both wrong numbers
+# were produced. We do NOT currently have such a curve spanning more than two adjacent delays, so
+# anything below is a two-point anchor and not a curve.
+SUCCESS_SRC = ("libero_spatial[0] K=1 dense, PAIRED same-seed cells only; "
+               "d=2/d=4 from h1_confirm.csv T_a=10 seed 13000, d=0 from d0_pair.csv T_a=20 seed 11000")
+SUCCESS_RATE = {2: .72, 4: .76}          # the only paired, same-config, same-seed pair we have
+SUCCESS_NOBS = {2: 50, 4: 50}
+SUCCESS_PAIRED_OTHER = {0: .84, 2: .76}  # T_a=20, seed 11000 -- a DIFFERENT horizon, do not merge
+SUCCESS_LEGACY = {2: .76, 3: .74, 4: .74, 5: .62, 8: .52, 10: .44, 12: .22, 14: .04}  # unverifiable
+SUCCESS_POOLED_RETRACTED = {0: .78, 2: .80, 4: .65, 5: .55, 7: .46, 8: .55, 9: .52, 20: .00}
 
 # Back-compat for callers that still want counts out of 50.
 SUCCESS_N = 50

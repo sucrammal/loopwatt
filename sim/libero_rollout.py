@@ -262,11 +262,25 @@ class QueuedPolicy:
         per-phase delay needs to be decided, and the only moment a dose should be counted."""
         return self.policy.count_queued_actions() == 0
 
-    def act(self, batch, d=None):
+    def act(self, batch, d=None, ta=None):
         """Returns (action, did_infer, index within the executed chunk).
 
         `d` is accepted and ignored: this actor executes from chunk index 0 regardless of the
-        delay, which is precisely the naive time base. Only RtcPolicy indexes by `d`."""
+        delay, which is precisely the naive time base. Only RtcPolicy indexes by `d`.
+
+        `ta` exists only to match RtcPolicy's signature -- the loop calls one `act` for both. It
+        is NOT implementable here: this path executes from lerobot's own internal action queue,
+        whose length is `policy.config.n_action_steps`, fixed when the policy was built. Changing
+        it mid-episode would desynchronise `idx` below from the real queue depth and silently
+        mis-attribute which chunk each action came from. So a per-phase horizon is refused rather
+        than ignored. (Regression guard: this argument was added to RtcPolicy for the phase-horizon
+        sweep and not here, which broke `--rtc off` with a TypeError for every run after it -- an
+        arity mismatch that no sweep exercised because every sweep used `--rtc guided`.)"""
+        if ta is not None and int(ta) != self.ta:
+            raise SystemExit(
+                f"--rtc off cannot change the chunk horizon mid-episode (asked {ta}, built with "
+                f"{self.ta}). A per-phase T_a needs the RTC path, which slices its own prefix; "
+                f"re-run with --rtc guided or drop --phase-ta-hi.")
         fresh = self.policy.count_queued_actions() == 0
         b = {k: v for k, v in self.pre(batch).items() if k not in self.drop}
         with torch.inference_mode(), AUTOCAST:
