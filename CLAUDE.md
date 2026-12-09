@@ -656,6 +656,52 @@ actually couples.
   T_a=20 wins on accuracy AND on energy, so it is a strict improvement, not a trade — the only knob
   in the project of which that is true.
 
+  ### K does not just fail to help — MORE denoising steps HURT, 20–34 points (2026-12-09)
+
+  `sim/run_multimodal.sh` → `analysis/multimodal.py`. `libero_10[8]` "put both moka pots on the
+  stove" has **two identical interchangeable targets**, which is the condition a short sampler
+  should fail at: too few integration steps average a multimodal action distribution and command
+  the gap between the modes. `libero_10[3]` ("bowl in the drawer, then close it") is the
+  **one-object control** — equally long-horizon and multi-stage, no symmetry. d=2 pinned, n=50
+  paired per cell, seed 12000.
+
+  | cell | K=1 | K=10 | Δ | paired |
+  |---|---|---|---|---|
+  | task 8, T_a=20 | 34/50 (68%) | 17/50 (34%) | **−34.0** | 19–2, **p=0.0002** |
+  | task 8, T_a=10 | 30/50 (60%) | 18/50 (36%) | **−24.0** | 17–5, **p=0.0169** |
+  | task 3 (control), T_a=20 | 39/50 (78%) | 28/49 (57%) | **−20.9** | 8–1, **p=0.0391** |
+
+  **The checkpoint SHIPS `num_steps=10`.** Our harness defaults to `--k 1`, so the project has been
+  running off the designed configuration the whole time — and the designed configuration is the one
+  that loses, by a margin that resolves in all three cells. This replicates the earlier
+  `libero_spatial[0]` note that "K=1 is cheapest *and* best", which was n=10 and unresolved.
+
+  **G-1 FAIL, and it is a far stronger negative than the old one.** K is not flat on a task built
+  to suit it; it is actively harmful. So K costs **2.1× latency (L_med 309.8 → 784.3 ms)** and
+  *returns negative accuracy*.
+
+  **G-2 INCONCLUSIVE, and that is the informative part.** The one-object control loses 20.9 points
+  too, and the 13.1-point difference against the symmetric task sits inside the 14-point n=50 band.
+  **So the harm is not about multimodality** — it happens without interchangeable targets. Whatever
+  multi-step sampling is doing wrong here, it is doing it generally.
+
+  **G-3 FAIL: the T_a optimum does NOT move with task structure.** T_a=20 stays ahead of T_a=10
+  (+8.0 pts, p=0.5034, unresolved) even across a hard subgoal boundary, where committing 20 actions
+  must straddle release → reach-the-second-pot. Good for the recommendation — **T_a=20 looks
+  task-independent, so the −38% headline generalises** — and bad for H1's "optimal (K, T_a, S)
+  differs across phases" claim, which now has no support in the horizon knob either.
+
+  **G-4: no interaction.** K harms about equally at both horizons, so the two knobs are separable.
+
+  **PROVISIONAL, pending one control.** Every cell above ran `--rtc guided`, which is **lerobot's**
+  inference-time Jacobian guidance (`lerobot.policies.rtc`, via `policy.init_rtc_processor()`), not
+  ours. Guidance is applied *at each integration step*, so K=10 plausibly receives ~10× the
+  guidance pressure of K=1 — which would explain harm that is uniform across tasks. If the gap
+  collapses with `--rtc off`, the finding is "RTC guidance degrades multi-step sampling" and every K
+  result in this repo was measured under that interaction. `sim/run_k_rtc_control.sh` settles it;
+  verified first that the flag reaches the sampler (latency scales 2.5×) and that no episode
+  terminates early (failures all at `max_steps=602`, successes ~380).
+
   ### Delay intolerance is NOT about grasp precision (2026-12-08). Hypothesis refuted.
 
   `sim/run_push_task.sh` → `analysis/push_task.py`. `libero_goal[5]`, *"push the plate to the front
