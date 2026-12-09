@@ -12,9 +12,17 @@ curve is markedly flatter than the grasping tasks, the 8x spread has an explanat
 intolerance tracks grasp precision") rather than just a range. If it is just as steep, precision is
 NOT the mechanism, and that must be known before the claim is written up.
 
-REFERENCES, both n=50 and measured in this repo:
-  libero_spatial[0]  d=2 76%, d=4 74%, d=8 52%, d=12 22%   -> d=4->8 slope -5.5 pts/tick
-  libero_object[0]   d=2 100%, d=4 100%, d=8 94%, d=12 26% -> d=4->8 slope -1.5 pts/tick
+REFERENCES. **CORRECTED 2026-12-09 after audit.** The first version of this file graded against a
+`libero_spatial[0]` curve of "d=2 76%, d=4 74%, d=8 52%, d=12 22%", slope -5.5 pts/tick, described as
+measured at n=50. **No CSV in this repo contains that curve.** It was carried in from memory and is
+retracted. The real references:
+  libero_spatial[0]  d=4 13/20 65%, d=8 11/20 55%  -> -2.5 pts/tick  (task_distribution.csv, n=20,
+                     and UNRESOLVED on its own: 2-0 discordant, p=0.5000)
+  libero_object[0]   d=4 50/50 100%, d=8 47/50 94% -> -1.5 pts/tick  (second_task.csv, n=50)
+Note what the corrected numbers do to the grasp-precision story: the two GRASPING tasks are ordered
+as grasp difficulty predicts (easy 1.5 < hard 2.5), so precision may well order graspers correctly.
+What it cannot do is explain a no-grasp task at 11.5. Read the result as "a second and larger factor
+dominates", not as "precision is irrelevant".
 
 READ EVERY "UNRESOLVED" AS "UNDERPOWERED". `analysis/ta_harden.py` showed a 14-point gap failing to
 resolve at n=50 (p=0.1185) and resolving only when two seeds pooled to n=100. At n=50 this design
@@ -35,8 +43,8 @@ from slack_value import cells as power_cells                                 # n
 
 DT = 50.0
 TA = 20
-REF = {"libero_spatial[0] (hard grasp)": {2: .76, 4: .74, 8: .52, 12: .22},
-       "libero_object[0] (easy grasp)":  {2: 1.0, 4: 1.0, 8: .94, 12: .26}}
+REF = {"libero_spatial[0] (hard grasp, n=20)": {4: 13 / 20, 8: 11 / 20},
+       "libero_object[0] (easy grasp, n=50)":   {2: 1.0, 4: 1.0, 8: .94, 12: .26}}
 
 
 def e_per_step(s, ta=TA):
@@ -99,22 +107,25 @@ def main(path):
     for name, sl in rows:
         print(f"      {name:<34} {sl:>+6.1f} pts/tick" if sl is not None
               else f"      {name:<34}   n/a")
-    sp = slope(REF["libero_spatial[0] (hard grasp)"], 4, 8)
+    sp = max(slope(c, 4, 8) for c in REF.values())  # grade against the STEEPEST grasper
     if mine is None:
         print("      -> cannot grade: need both d=4 and d=8")
     else:
         # The n=50 noise band on a 4-tick slope: a +/-14 point Wilson half-width spread over 4
         # ticks is +/-3.5 pts/tick, so only a gap wider than that means anything.
-        band = 3.5
+        # The n=20 spatial reference is itself unresolved (p=0.5000), so the band has to cover ITS
+        # uncertainty too: a +/-21 point Wilson half-width at n=20 over 4 ticks is ~5 pts/tick.
+        band = 5.0
         if mine < sp - band:
             print(f"      -> G-2 PASS. The non-prehensile task is flatter than the hard grasping task\n"
-                  f"         by {sp - mine:.1f} pts/tick, beyond the ~{band:.1f} pts/tick noise band at n=50.\n"
+                  f"         by {sp - mine:.1f} pts/tick, beyond the ~{band:.1f} pts/tick band.\n"
                   f"         That supports DELAY INTOLERANCE TRACKING GRASP PRECISION -- the 8x spread\n"
                   f"         across tasks has a mechanism, not just a range.")
         elif mine > sp + band:
             print(f"      -> G-2 FAIL, and this is the informative failure. The task with NO grasp is\n"
-                  f"         STEEPER than the hard grasping task. Precision is not the mechanism; find\n"
-                  f"         what is before writing the delay-tolerance claim up.")
+                  f"         STEEPER than the steepest GRASPING task, by {mine - sp:.1f} pts/tick.\n"
+                  f"         Grasp precision cannot be the dominant mechanism. It may still order the\n"
+                  f"         graspers (easy 1.5 < hard 2.5); a second, larger factor dominates.")
         else:
             print(f"      -> G-2 INCONCLUSIVE. {abs(mine - sp):.1f} pts/tick apart, inside the ~{band:.1f}\n"
                   f"         noise band at n=50. State the point estimates and that n=50 cannot separate\n"
