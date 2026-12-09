@@ -695,10 +695,13 @@ actually couples.
   more chunks is more accumulated staleness, so length alone could produce some of the slope. It
   cannot easily produce 2.1×, but it is not ruled out.
 
-  **The practical consequence runs the WRONG way for power tuning.** The optimum here is **d=2 at
-  270 J**, earlier than `spatial[0]`'s d=4 — so a non-prehensile task buys *less* latency budget,
-  not more, and the zero-delay-step screening rule binds harder. There is no "flatter task where
-  the power knob pays".
+  **The practical consequence, CORRECTED 2026-12-09.** This first read "the optimum here is d=2,
+  earlier than `spatial[0]`'s d=4, so a non-prehensile task buys less latency budget". Both halves
+  moved: the arm constants were spatial[0]'s applied to a different task (188.3 J / 132.9 steps is
+  correct here, not 125 / 80), so d=2 prices at **362 J not 270 J**; and once the frontier's
+  unverifiable success curve was replaced, **`spatial[0]`'s optimum moved to d=2 as well**. Both
+  tasks want the fastest state, so the "earlier optimum" claim is **withdrawn**. What survives is
+  the slope, which is G-2's finding and does not depend on either constant.
 
   **What this does to B3.** It strengthens the claim it was meant to test. Delay tolerance now
   spans **1.5 to 11.5 pts/tick — 7.7× across three tasks**, with the extremes resolved rather than
