@@ -61,7 +61,12 @@ if [ -n "$busy" ]; then
   exit 1
 fi
 
-for state in "0 max" "0 612" "0 408" "3 408"; do
+# MAXN_gpu306 was never in this list, which is why its energy is still an inherited 1.15x
+# scaling of a short window. Override to measure one cell: STATES="0 306"
+STATES=${STATES:-"0 max|0 612|0 408|3 408"}
+IFS="|" read -ra _STATES <<< "$STATES"
+for state in "${_STATES[@]}"; do
+  # shellcheck disable=SC2086
   set -- $state
   echo
   echo "################ mode $1, gpu $2 ################"

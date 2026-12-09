@@ -28,7 +28,9 @@ RUN: python3 analysis/staleness_split.py sim/results/staleness_split.csv
 import collections
 import csv
 import sys
-from math import comb, sqrt
+
+
+from stats import mcnemar, wilson
 
 DT_MS = 50.0
 CHUNK_SIZE = 50          # the checkpoint's own chunk_size; RTC needs d + T_a <= this.
@@ -40,26 +42,6 @@ PAIRS = [("A", 8.5, (4, 10), (6, 6)),
          ("B", 11.5, (2, 20), (7, 10)),
          ("C", 13.5, (4, 20), (9, 10)),
          ("D", 18.5, (4, 30), (9, 20))]
-
-
-def mcnemar(a, b):
-    """Exact two-sided paired test. a, b are {episode: 0|1}. Returns (p, a_only, b_only, n)."""
-    eps = sorted(set(a) & set(b))
-    ab = sum(1 for e in eps if a[e] and not b[e])
-    ba = sum(1 for e in eps if b[e] and not a[e])
-    n, k = ab + ba, min(ab, ba)
-    p = min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n) if n else 1.0
-    return p, ab, ba, len(eps)
-
-
-def wilson(k, n, z=1.96):
-    if not n:
-        return 0.0, 1.0
-    p = k / n
-    den = 1 + z * z / n
-    c = (p + z * z / (2 * n)) / den
-    h = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
-    return max(0.0, c - h), min(1.0, c + h)
 
 
 def load(path):

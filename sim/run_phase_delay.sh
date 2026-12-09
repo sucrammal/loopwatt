@@ -26,10 +26,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 OUT=${OUT:-results/phase_delay.csv}
 EPISODES=${EPISODES:-10}
+SEED=${SEED:-1000}
+# `retreat` and `release` were missing from the original list by omission, not by design.
+PHASE_LIST=${PHASE_LIST:-"none all reach place grasp transport"}
 export LIBERO_CONFIG_PATH=.libero MUJOCO_GL=cgl PYTORCH_ENABLE_MPS_FALLBACK=1
-for PH in none all reach place grasp transport; do
+# shellcheck disable=SC2086
+for PH in $PHASE_LIST; do
   echo "=== phase-hi=$PH ==="
   .venv/bin/python libero_rollout.py --k 1 --ta 10 --rtc guided --rtc-schedule ZEROS \
-    --phase-hi "$PH" --d-lo 100 --d-hi 700 --episodes "$EPISODES" --seed 1000 --out "$OUT"
+    --phase-hi "$PH" --d-lo 100 --d-hi 700 --episodes "$EPISODES" --seed "$SEED" --out "$OUT"
 done
 echo "done -> $OUT"
