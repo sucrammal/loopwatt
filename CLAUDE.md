@@ -506,12 +506,124 @@ actually couples.
   and pushed d from 3 to 4. A 7.4% power saving destroyed by crossing a boundary it had 0.3 ms of
   room on.
 
-  **Unverified but possibly larger than the experiment: the float16 prefix is ~3.9× faster than
-  float32** (L_est 204.8→52.7 ms at gpu1300, 621.8→149.7 ms at gpu408 — far more than the 2× byte
-  reduction explains, so float32 is probably missing tensor cores). `gpu1300 + float16 + emc2133` is
-  60.8 ms, **d=2 at both 20 and 30 Hz**, rough `E_succ` ≈ 340 J against the current best 355 J.
-  **Do not adopt it as the operating point:** this is prefix-only, and there is no accuracy check on
-  an fp16 prefix because MPS aborts on mixed-dtype matmul (B6).
+  **The float16 prefix is ~3.9× faster than float32 — and that win is ALREADY BANKED. Closed
+  2026-12-08; B6 is moot.** The 3.9× replicates exactly on the AGX
+  (`bench/prefix_precision_check.py`, gpu1300, 12 rounds): **186.0 → 47.9 ms, 3.88×**, confirming
+  float32 misses tensor cores. But the comparison was against a configuration the project never ran.
+  **The shipped checkpoint's VLM is already bfloat16** (`--dtype native` = "VLM and expert in bf16,
+  projections in fp32"), and **bf16 measures 46.1 ms — statistically tied with fp16's 47.9 ms**
+  (4.03× vs 3.88×). The speedup is a tensor-core effect, not an fp16 effect, and bf16 already
+  collects it. Composition confirms it: 46.1 ms bf16 prefix + 45.6 ms expert = 91.7 ms, which is
+  exactly the `native` latency measured at `MAXN_gpu1300_emccap2133`. **Switching the prefix to fp16
+  would cost +1.8 ms.** The earlier 60.8 ms figure compared an fp16 prefix against an fp32 baseline
+  and is not a saving against anything deployed. Do not quote it.
+
+  **The accuracy objection (B6) is answered anyway, and the answer is the useful part.** The right
+  bar was never fp32 — it is the bf16 the checkpoint already ships. Relative deviation from an fp32
+  reference: **fp16 2.82e-03 (vision) / 2.86e-02 (text) against bf16 2.18e-02 / 1.17e-01** — so fp16
+  is **7.7× more accurate on the vision tower and 4.1× on the text stack**, at the same latency, with
+  every output finite (largest |output| 30.9 against fp16's 65504 ceiling, so overflow was never a
+  real risk here). **Design note: if running half precision, fp16 strictly dominates bf16 on this
+  model** — same speed, less deviation. That is free numerical margin, not a speedup.
+
+  ### Phase-conditioned delay: the controller works, and the hardware is what bounds it (2026-12-08)
+
+  `sim/run_phase_delay.sh` with `PHASE_LIST`/`SEED` → `sim/results/phase_retreat.csv` →
+  `analysis/phase_delay_grade.py`. n=50, seed 9000, `libero_spatial[0]`, paired on initial state.
+  d=2 (100 ms) for the whole episode except one phase at d=14 (700 ms), a **7× latency increase**.
+
+  | phase at d=14 | share of episode | success | vs all-fast reference |
+  |---|---|---|---|
+  | *(none, reference)* | — | 39/50 (78%) | reference |
+  | **retreat** | **22.9%** | **39/50 (78%)** | **1–1 discordant, p=1.0000** |
+  | place | 6.7% | 26/50 (52%) | 13–0, **p=0.0002** |
+  | grasp *(n=10 pilot)* | 4.0% | 9/10 | — |
+  | transport *(n=10 pilot)* | 1.8% | 9/10 | — |
+  | reach *(n=10 pilot)* | 64.2% | **0/10** | catastrophic |
+
+  **`retreat` tolerates a 7× delay increase for literally nothing** — identical success, one episode
+  flipped each way. It had never been tested because it was missing from `run_phase_delay.sh`'s
+  hardcoded phase list by omission, not by design. `place` resolves *worse*, which corrects the
+  pilot's ambiguous 6/10.
+
+  **G-1 PASS** (28.7% tolerant), **G-2 PASS** (reference replicates inside the pilot interval),
+  **G-3 PASS but it cuts the prize**: a devfreq change takes **441 ms to stabilise** (P1 G3, n=40),
+  and grasp (341 ms) and transport (154 ms) are *shorter than two switches*. So the **switchable duty
+  cycle is `retreat` alone, 22.9%** — one contiguous 1953 ms phase.
+
+  **So the trigger problem is solved and it was never the algorithmic knobs.** The knob a controller
+  needs is the power state; what was missing was a signal saying when a slow clock is affordable, and
+  phase is that signal, with a measured p=1.0 licence over 22.9% of the episode.
+
+  **But priced in joules the controller is worth −3.9% of SoC energy and −1.1% of `E_succ`** — the
+  same order as the 1.0% decoupling gap. Two measured reasons, both structural:
+
+  1. **The arm is 71% of `E_succ`.** Every SoC saving is diluted 3.6× before it reaches the metric.
+  2. **The licence exceeds the hardware's range.** Retreat permits 700 ms; the *entire* measured
+     power table spans **L = 96.2–239.8 ms** with busy power 12.9–27.7 W. There is no state slow
+     enough to spend the licence on, so the controller captures only the 96 → 178 ms step
+     (`MAXN_gpu1300_emccap2133` → `MAXN_gpu408`, both `trt_fp16_expert`).
+
+  **This reframes the whole project's negative, and the reframing scales UP.** H1/H2 are not
+  unsupported because no knob couples — a phase-triggered power knob demonstrably couples, at p=1.0
+  over a fifth of the episode. They are bounded because a 500M policy on this board is too *fast* and
+  an arm is too *energy-hungry* for compute scheduling to matter. On a 7B VLA the prefix would run
+  near 700 ms, which is exactly the size of the licence we measured; and on a platform where compute
+  is a larger share of total energy than a 6-DOF arm allows, the same 3.9% of SoC would land intact.
+  **State the bound and the two things that lift it; do not report this as "no knob couples".**
+
+  ### Phase-conditioned chunk HORIZON: the last knob, and it is a negative (2026-12-08)
+
+  `sim/run_phase_horizon.sh` → `analysis/phase_horizon_grade.py`. n=50, seed 9500, d=4, paired.
+  T_a=40 during the named phase, T_a=20 elsewhere. The reference is static **T_a=20** because that is
+  the measured `E_succ` optimum — beating T_a=10 would prove nothing already known.
+
+  | hi-horizon phase | share of steps | success | J/step | `E_succ` | vs static T_a=20 |
+  |---|---|---|---|---|---|
+  | *(none, static 20)* | 0% | 39/50 (78%) | 0.4409 | **309 J** | reference |
+  | retreat | 13.4% | 38/50 (76%) | 0.4369 | 326 J | 1–0, p=1.0000 |
+  | **reach** | **53.7%** | **29/50 (58%)** | 0.4248 | 536 J | 15–5, **p=0.0414** |
+  | *(all, static 40)* | 100% | 30/50 (60%) | 0.4110 | 503 J | 14–5, p=0.0636 |
+
+  **G-3 FAIL: nothing beats static T_a=20. Pin the horizon; a dynamic one adds nothing.**
+
+  **The informative part is WHY, and it closes the ramp-vs-lag door.** `reach` is the phase you would
+  most want to coast through — 64% of the episode — and it is the one that **resolves worse** under a
+  long horizon. It already could not tolerate a constant lag (0/10 at d=14,
+  `sim/results/phase_delay.csv`). So reach refuses *both* forms of staleness, and the staleness
+  split's ramp-≠-lag finding does **not** rescue it. The honest mechanism: **`reach` is
+  closed-loop-critical**, which is what a phase that visually servos toward a target should be.
+  `retreat` is free (1–0 discordant) but it is 13.4% of steps and buys nothing — `E_succ` still rises
+  5.5% because success dipped two episodes.
+
+  **Two caveats that limit how hard this can be pushed.**
+  1. **The share moved under the knob.** `reach` was 64.2% of steps in the delay runs and **53.7%**
+     here, because a long chunk changes reach's own duration. That is the feedback
+     `run_phase_horizon.sh` declares it cannot control for (no dose — at T_a=40 a whole episode is
+     two chunks, so any useful dose covers all of it). A FAIL therefore cannot fully separate "reach
+     dislikes long chunks" from "long chunks keep the arm in reach"; the resolved direction holds
+     either way.
+  2. **`all` (static T_a=40) is 18 points down and does NOT resolve (p=0.0636).** At n=50 the Wilson
+     half-width is ~14 points, so this is **underpowered, not equivalent.** The first version of this
+     script's G-2 gate called it "free" on `p >= 0.05` alone and printed "no controller needed" —
+     wrong, and corrected in place. **Non-inferiority needs the point estimate inside a stated margin
+     as well as a non-significant test.** Recorded because the gate was pre-stated and still wrong:
+     a pre-stated gate can encode a logical error, and being pre-stated does not launder it.
+
+  **So T_a=20 static is the project's answer and its headline.** The level replicates across two
+  seeds (40/50 = 80% at seed 5000, 39/50 = 78% at seed 9500) and the `E_succ` figures agree
+  (292 J, 309 J). The −41.4% against T_a=10 rests on one paired contrast at **p=0.0490**, which is a
+  single episode from not resolving — **harden that before anything is written up.** The cheap route
+  is one static-T_a=10 cell at seed 9500, which pairs against the `none` cell above on the same 50
+  initial states.
+
+  **Knob hunt closed. Five algorithmic knobs tested, one works and it is not a dial:** K degenerate;
+  sparsity a cliff with no compute saving below it; quantization free to 6 bits with no measured
+  saving and a cliff at 4; GLUESTICK rank dead at every affordable rank; chunk horizon a **resolved
+  static win** and a failed controller. The power state couples by phase but is worth −1.1% of
+  `E_succ`. **84% of per-step energy at T_a=40 is the board sitting idle**, and `P_idle` was measured
+  insensitive to every clock knob (P1 G2, 7.7–9.8 W), so the remaining headroom is behind a knob
+  nobody has found.
 
   **Closed, do not re-open:** every CPU knob (clock, governor, cores-online, power gating). The rail
   is 17.1 W capable, inference uses 11% of it, and idle sits at **exactly one INA3221 LSB (242 mW at
