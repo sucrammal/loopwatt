@@ -26,6 +26,7 @@ changes per-inference energy.
 
 import argparse
 import collections
+import contextlib
 import csv
 import math
 import random
@@ -34,6 +35,15 @@ from pathlib import Path
 
 import numpy as np
 import torch
+
+# Half precision runs through AUTOCAST rather than a weight cast. lerobot's shared
+# flow-matching code (`policies/common/flow_matching.py`) builds fp32 tensors internally --
+# noise, time steps, interpolants -- whatever dtype the model is in, so casting the weights
+# alone raises "mat1 and mat2 must have the same dtype" inside `denoise_step`, and patching
+# each one is whack-a-mole in code we do not own. Autocast fixes it at every matmul, and it is
+# also the faithful target: tensor cores take fp16 inputs and accumulate in fp32, which is what
+# autocast does. Scoped to the policy call so a half-precision action never reaches the env.
+AUTOCAST = contextlib.nullcontext()
 
 from lerobot.sim.integrations.libero import (
     LiberoEnv,
@@ -47,8 +57,8 @@ REPO = "HuggingFaceVLA/smolvla_libero"
 RES = 256   # the checkpoint's declared input size
 
 FIELDS = ["run_id", "device", "suite", "task_id", "episode", "init_state", "seed", "k", "ta",
-          "res", "cameras", "vlm_layers", "dtype", "rtc", "rtc_sched", "rtc_weight",
-          "phase_hi", "dose", "d_lo", "d_hi", "phase_steps", "chunk_d", "e_act_by_phase",
+          "res", "cameras", "vlm_layers", "dtype", "compress", "rtc", "rtc_sched", "rtc_weight",
+          "phase_hi", "phase_ta_hi", "ta_lo", "ta_hi", "dose", "d_lo", "d_hi", "phase_steps", "chunk_d", "e_act_by_phase",
           "async_mode", "delay_ms", "d", "mean_staleness",
           "success", "steps", "n_infer", "stall_steps", "lat_med_ms", "lat_p99_ms",
           "e_mech_j", "e_brake_j", "s_tau2", "t_active_s", "e_actuator_j", "servo_spec",
@@ -117,7 +127,8 @@ def truncate_vlm(policy, n):
 
 
 def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=None,
-                vlm_layers=None, dtype=None):
+                vlm_layers=None, dtype=None, sparsity=None, wbits=0, rank=0,
+                svd_seed=0):
     from lerobot.policies.factory import make_pre_post_processors
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
@@ -146,6 +157,13 @@ def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=No
     if vlm_layers:
         had = truncate_vlm(policy, vlm_layers)
         print(f"VLM depth: {had} -> {vlm_layers} layers (VLM and expert both)")
+    if sparsity or wbits or rank:
+        # Weight-space knobs, applied before .to(device) so the prune/round happens once on CPU
+        # fp32 weights. These are ACCURACY knobs only in this harness -- see sim/compress.py on
+        # why unstructured sparsity and fake quantization buy no energy on the hardware we have.
+        import compress
+        compress.apply(policy.model, sparsity=sparsity, wbits=wbits, rank=rank,
+                       seed=svd_seed)
     if dtype:
         # fp16 is a LATENCY knob, and after the n=50 boundary sweep latency is the dominant term in
         # E_succ: the AGX prefix is 185.7 ms fp32 against 48.2 ms fp16, which is d=4 -> d=1. The
@@ -159,7 +177,16 @@ def load_policy(k, ta, device, res=None, rtc=None, rtc_weight=10.0, rtc_sched=No
             raise SystemExit(
                 f"--dtype {dtype} cannot run on MPS: Metal aborts the process on mixed-dtype "
                 f"matmul. Use --device cpu, or run it on CUDA.")
-        policy.to(dtype=getattr(torch, dtype))
+        global AUTOCAST
+        # The shipped checkpoint is already mixed -- VLM in bf16, projections in fp32 -- and CPU
+        # `layer_norm` refuses fp16 activations against bf16 parameters ("mixed dtype (CPU)").
+        # Normalising the base to fp32 gives autocast one consistent master copy, so what this
+        # measures is fp16 MATMUL numerics with everything else at full precision. That is the
+        # dominant risk (fp16's narrow exponent range overflowing in attention), but it is NOT
+        # identical to a checkpoint loaded wholly in fp16, which is what `bench/smolvlm_prefix_bench.py`
+        # timed on the AGX. Read a pass here as "fp16 arithmetic is safe", not "an fp16 checkpoint is safe".
+        policy.to(dtype=torch.float32)
+        AUTOCAST = torch.autocast(device, dtype=getattr(torch, dtype))
     policy.to(device).eval()
     # The shipped preprocessor pins device="cuda"; without the override every batch lands on a
     # device the policy is not on.
@@ -242,7 +269,7 @@ class QueuedPolicy:
         delay, which is precisely the naive time base. Only RtcPolicy indexes by `d`."""
         fresh = self.policy.count_queued_actions() == 0
         b = {k: v for k, v in self.pre(batch).items() if k not in self.drop}
-        with torch.inference_mode():
+        with torch.inference_mode(), AUTOCAST:
             action = self.post(self.policy.select_action(b))
         idx = 0 if fresh else self.ta - self.policy.count_queued_actions() - 1
         return action, fresh, idx
@@ -300,20 +327,26 @@ class RtcPolicy(QueuedPolicy):
         also what a real arm does at startup."""
         return self.d
 
-    def act(self, batch, d=None):
-        """`d` may vary between chunks: the delay in force when a chunk is LAUNCHED is what sets
-        its offset, so a per-phase delay changes the offset of the chunks launched in that phase
-        and nothing else. Chunks already in flight keep the offset they were computed with."""
+    def act(self, batch, d=None, ta=None):
+        """`d` and `ta` may vary between chunks: the values in force when a chunk is LAUNCHED set
+        its offset and its horizon, so a per-phase setting changes the chunks launched in that
+        phase and nothing else. Chunks already in flight keep what they were computed with."""
         fresh = not self.queue
         if fresh:
             d = self.d if d is None else int(d)
+            # The RTC prefix is "the actions of the previous chunk we did NOT execute", so it has
+            # to be sliced with the horizon THAT chunk ran at. Slicing with a new, larger horizon
+            # would silently drop actions that were never executed and hand RTC a prefix that does
+            # not correspond to anything -- so this must happen before self.ta is updated.
+            prefix = None if self.prev is None else self.prev[:, self.ta:]
+            if ta is not None:
+                self.ta = int(ta)
             if d + self.ta > int(self.policy.config.chunk_size):
                 raise SystemExit(f"RTC needs d + T_a <= chunk_size: {d} + {self.ta} > "
                                  f"{self.policy.config.chunk_size}")
             self.d_last = d
             b = {k: v for k, v in self.pre(batch).items() if k not in self.drop}
-            prefix = None if self.prev is None else self.prev[:, self.ta:]
-            with torch.no_grad():
+            with torch.no_grad(), AUTOCAST:
                 chunk = self.policy.predict_action_chunk(
                     b, inference_delay=d, prev_chunk_left_over=prefix,
                     execution_horizon=self.ta)
@@ -354,7 +387,7 @@ def phase_now(env, labeler):
 
 
 def run_episode(env, actor, task_text, max_steps, device, dt, d,
-                frames=None, seed=None, delay_for=None, d_max=None):
+                frames=None, seed=None, delay_for=None, d_max=None, ta_for=None):
     """One episode under the asynchronous splice model.
 
     ASYNC EXECUTION, STATED EXACTLY. On the real arm the policy computes chunk n+1 while the arm
@@ -429,10 +462,15 @@ def run_episode(env, actor, task_text, max_steps, device, dt, d,
         if labeler is not None:
             ph = phase_now(raw_env, labeler)
             phase_steps[ph] += 1
-        if delay_for is not None and actor.will_infer():
-            d_now = delay_for(ph)
+        ta_now = None
+        if actor.will_infer():
+            if delay_for is not None:
+                d_now = delay_for(ph)
+            if ta_for is not None:
+                ta_now = ta_for(ph)
         t0 = time.perf_counter()
-        action, fresh, idx = actor.act(to_batch(stale_obs(obs_buf, d_now), task_text), d_now)
+        action, fresh, idx = actor.act(to_batch(stale_obs(obs_buf, d_now), task_text), d_now,
+                                       ta_now)
         sync(device)
         if fresh:
             lat.append((time.perf_counter() - t0) * 1000.0)
@@ -544,10 +582,25 @@ def main():
     p.add_argument("--dtype", default="", choices=["", "float16", "bfloat16"],
                    help="cast the policy weights. fp16 cuts the AGX prefix 185.7 -> 48.2 ms "
                         "(d=4 -> d=1); this flag exists to price its accuracy cost in sim.")
+    p.add_argument("--sparsity", default="",
+                   help="magnitude-prune Linear weights: a fraction in [0,1) or '2:4'. "
+                        "Accuracy knob only; see sim/compress.py.")
+    p.add_argument("--wbits", type=int, default=0,
+                   help="fake per-channel symmetric weight quantization to this many bits")
+    p.add_argument("--svd-seed", type=int, default=0,
+                   help="seed for GLUESTICK's randomized SVD; fixes the correction bank")
+    p.add_argument("--rank", type=int, default=0,
+                   help="GLUESTICK correction rank; needs --sparsity. rank=0 is the pruned model "
+                        "and full rank reconstructs dense, so this interpolates between them. "
+                        "Unlike --sparsity its cost is REAL extra matmul, so it moves latency too.")
     p.add_argument("--vlm-layers", type=int, default=0,
                    help="truncate the VLM and the action expert to their first N layers (0 = all "
                         "16). Early exit without the multi-exit training DeeR-VLA needs, and the "
                         "only knob here that scales both the prefix and the per-step expert.")
+    p.add_argument("--phase-ta-hi", default=None,
+                   help="run --ta-hi during this phase and --ta-lo elsewhere; shares --dose")
+    p.add_argument("--ta-lo", type=int, default=10)
+    p.add_argument("--ta-hi", type=int, default=40)
     p.add_argument("--phase-hi", default=None,
                    help="inject the HIGH delay only during this task phase (reach/grasp/transport/"
                         "place/release/retreat), the low one elsewhere. 'all' means high "
@@ -583,7 +636,9 @@ def main():
     policy, pre, post = load_policy(a.k, a.ta, a.device, res=a.res or None, rtc=rtc,
                                     rtc_weight=a.rtc_weight, rtc_sched=a.rtc_schedule,
                                     vlm_layers=a.vlm_layers or None,
-                                    dtype=a.dtype or None)
+                                    dtype=a.dtype or None,
+                                    sparsity=a.sparsity or None, wbits=a.wbits,
+                                    rank=a.rank, svd_seed=a.svd_seed)
     drop = CAMS[a.cameras]
 
     # Resolve the delay once, before any episode, so every episode in a cell pays the same d.
@@ -646,6 +701,22 @@ def main():
         print(f"phase delay: d={hi} ({a.d_hi:.0f} ms) during '{a.phase_hi}', "
               f"d={lo} ({a.d_lo:.0f} ms) elsewhere")
 
+    # Per-phase HORIZON. Same plan object as the delay -- it is unit-agnostic -- and it shares
+    # --dose for the same reason: without one, a phase that blocks progress accumulates far more
+    # affected chunks than a phase the arm passes straight through, and the comparison measures
+    # exposure rather than sensitivity.
+    ta_for = None
+    if a.phase_ta_hi is not None:
+        from phases import PHASES
+        if a.phase_ta_hi not in PHASES + ["all", "none"]:
+            raise SystemExit(f"--phase-ta-hi must be one of {PHASES + ['all', 'none']}")
+        ta_for = DelayPlan(a.phase_ta_hi, a.ta_lo, a.ta_hi, a.dose)
+        a.ta = a.ta_lo                  # the actor starts at the low horizon
+        print(f"phase horizon: T_a={a.ta_hi} during '{a.phase_ta_hi}', "
+              f"T_a={a.ta_lo} elsewhere (dose={a.dose or 'none'})")
+        if d + max(a.ta_lo, a.ta_hi) > 50:
+            raise SystemExit(f"RTC needs d + T_a <= 50: {d} + {max(a.ta_lo, a.ta_hi)}")
+
     actor = (RtcPolicy(policy, pre, post, a.ta, d, drop) if rtc
              else QueuedPolicy(policy, pre, post, a.ta, drop))
     if rtc and d == 0:
@@ -677,18 +748,28 @@ def main():
         ep_seed = None if a.seed is None else a.seed + ep
         if delay_for is not None:
             delay_for.reset()           # the dose is per episode, not per run
+        if ta_for is not None:
+            ta_for.reset()
+            actor.ta = a.ta_lo          # a new episode starts at the low horizon
         ok, steps, lat, stalls, acc, n_j, mean_stale, ph_steps, ch_d = run_episode(
             env, actor, task.language, max_steps, a.device, dt, d,
-            frames=frames, seed=ep_seed, delay_for=delay_for, d_max=d_max)
+            frames=frames, seed=ep_seed, delay_for=delay_for, d_max=d_max, ta_for=ta_for)
         n_ok += ok
         row = dict(run_id=run_id, device=a.device, suite=a.suite, task_id=a.task_id,
                    episode=ep, init_state=ep, seed="" if ep_seed is None else ep_seed,
                    k=a.k, ta=a.ta, res=a.res or int(policy.config.resize_imgs_with_padding[0]),
                    cameras=a.cameras, vlm_layers=a.vlm_layers or 16,
-                   dtype=a.dtype or "float32", rtc=a.rtc,
+                   dtype=a.dtype or "float32",
+                   compress="+".join(x for x in [
+                       (f"sp{a.sparsity}" + (f"r{a.rank}" if a.rank else "")) if a.sparsity else "",
+                       f"w{a.wbits}" if a.wbits else ""] if x) or "dense",
+                   rtc=a.rtc,
                    rtc_sched=(a.rtc_schedule or "LINEAR") if rtc else "",
                    rtc_weight=a.rtc_weight if rtc else "",
-                   phase_hi=a.phase_hi or "", dose="" if a.phase_hi is None else a.dose,
+                   phase_hi=a.phase_hi or "", phase_ta_hi=a.phase_ta_hi or "",
+                   ta_lo="" if a.phase_ta_hi is None else a.ta_lo,
+                   ta_hi="" if a.phase_ta_hi is None else a.ta_hi,
+                   dose="" if (a.phase_hi is None and a.phase_ta_hi is None) else a.dose,
                    d_lo="" if a.phase_hi is None else a.d_lo,
                    d_hi="" if a.phase_hi is None else a.d_hi,
                    phase_steps="|".join(f"{k}:{v}" for k, v in sorted(ph_steps.items())),

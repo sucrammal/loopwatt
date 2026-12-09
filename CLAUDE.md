@@ -145,6 +145,43 @@ actually couples.
   tuning gains when the budget grows. n=1 per cell, so the sign is safe against the 0.024 W floor
   and the magnitude is not.
 
+  **Staleness is NOT one number: delay dominates, the horizon is nearly free.** Matched-pair
+  validation of the chunk sweep, `sim/run_staleness_split.sh` → `analysis/staleness_split.py`, nine
+  cells at seed 5000 over the same 50 initial states, so every comparison is paired. A cell
+  `(d, T_a)` executes chunk indices `d … d+T_a−1`, so its *mean chunk index* is `d + (T_a−1)/2`; the
+  project had assumed that one number summarises what the policy suffers. It does not. Holding the
+  mean index equal and varying only the split between a constant lag (`d`) and an open-loop ramp
+  (`T_a`):
+
+  | pair | mean idx | ramp `(d,T_a)` | lag `(d,T_a)` | ramp | lag | discordant | p |
+  |---|---|---|---|---|---|---|---|
+  | A | 8.5 | (4, 10) | (6, 6) | 62% | 72% | 3–8 | 0.2266 |
+  | B | 11.5 | (2, 20) | (7, 10) | **84%** | 52% | 17–1 | **0.0001** |
+  | C | 13.5 | (4, 20) | (9, 10) | **80%** | 52% | 17–3 | **0.0026** |
+  | D | 18.5 | (4, 30) | (9, 20) | **68%** | 6% | 31–0 | **0.0000** |
+
+  G-1 PASS (3 of 4 pairs resolved, all favouring the ramp). G-3 PASS: the `(4,10)` replicate read
+  31/50 = 62%, inside the Wilson interval of both priors (34/50, 37/50).
+
+  **But read G-2 before quoting G-1.** At `d=4`, success across `T_a` = 10/20/30/40 is
+  62/80/68/68% — **flat** (10 vs 40 paired, 8–11 discordant, **p=0.6476**). So the mechanism is not
+  really "a ramp beats a lag"; it is that **`d` is the expensive knob and `T_a` is nearly free**, up
+  to 2 s of open-loop execution. Pair A, the lowest-contrast pair, in fact favoured the *lag*
+  (62% vs 72%, unresolved) — the direction is not universal, it is noise where `d` barely differs.
+
+  **The one cell that breaks the pattern is the interesting one.** `(d=9, T_a=20)` scored **3/50 =
+  6%**, where `(d=9, T_a=10)` scored 52% and `(d=4, T_a=30)` scored 68%. Neither knob alone predicts
+  that: the horizon is free at `d=4` and ruinous at `d=9`. So there is a genuine **interaction** —
+  the horizon is free only while the delay is small, and the honest claim is two-dimensional, not
+  one number and not two independent terms.
+
+  **Why it matters for scheduling.** A power scheduler can spend staleness on the horizon almost for
+  free, and `T_a` costs nothing to change (no clock settling, no switch); `d` is what a slower clock
+  buys you, and `d` is what the policy actually charges for. Long chunk at small `d` is both the
+  accuracy-best and the energy-best corner, because a longer chunk also amortises the prefix over
+  more control steps. That corner was not predicted by the mean-staleness model the project had been
+  using.
+
   ### The operating point (use this unless you have a reason not to)
 
   | | |
@@ -249,8 +286,10 @@ actually couples.
   features; GPU frequency and power cap are secondary, from an offline lookup table. The 76.8%
   headline is mostly quantisation plus custom INT4×INT4 kernels. **The number that matters to us:
   their operating-point ablation beats the best FIXED operating point by only 4.15 points** (400
-  episodes), which is consistent with our own 1.0% decoupling gap and is explained by their 97–98%
-  success rate — `E_succ = E_attempt/p` is inert near p=1.
+  episodes), which is consistent with our own 1.0% decoupling gap. **Do not explain that 4.15 by
+  their 97–98% success** — that claim was made and retracted above; their success drops are across
+  *precisions*, not power states. The supportable statement is the narrower one: they report no
+  success-vs-delay curve, so their delay tolerance is unknown.
 
   It still defines energy per success identically and evaluates on LIBERO, so **the original framing
   is largely scooped.** What remains unclaimed, each verified against the full text: the **memory
@@ -266,6 +305,161 @@ actually couples.
   reusable and their **method** is not. Do not attempt to replicate their quantisation: it needs AWQ
   calibration, action-Jacobian weighting, the decision tree and unreleased INT4×INT4 kernels ported
   from sm_86 to sm_87.
+
+  ### "Don't Run with Scissors" (ICLR 2026 submission 21771) — the sparsity paper
+
+  Read 2026-12-07 from `~/Downloads/21771_Don_t_Run_with_Scissors_.pdf`, 21 pages, double-blind.
+  *"Pruning Breaks VLA Models but They Can Be Recovered."* Project page
+  `https://gluestick-vla.github.io/`.
+
+  **The finding we care about.** Pruning a VLA at the sparsity levels LLMs tolerate fine is
+  catastrophic. Their Table 1, LIBERO:
+
+  | model | method | success | unsafe episodes |
+  |---|---|---|---|
+  | OpenVLA | dense | 85.2% | 33.4% |
+  | OpenVLA | Magnitude 50% 2:4 | **0.0%** | 46.4% |
+  | OpenVLA | Wanda 50% 2:4 | **0.0%** | 51.6% |
+  | NaVILA | dense | 43.0% | 23.0% |
+  | NaVILA | Magnitude 50% 2:4 | **0.0%** | 100.0% |
+
+  For contrast they cite LLaMA-2-70B losing 7.13% (Magnitude) / 2.94% (Wanda) at the *same* 50% 2:4,
+  and LLaVA-7B losing 12.5%. So the VLA penalty is an order of magnitude worse than the VLM penalty.
+
+  **Their mechanism (Figure 2), which is the part worth stealing.** They SVD equal-sized language-
+  backbone layers of OpenVLA, LLaMA-2-7B and Qwen2-VL-7B. LLM/VLM spectra are anisotropic — steep
+  drop, long tail — so energy concentrates in a few directions and pruning trims low-energy ones.
+  **VLA spectra are visibly flatter**, so energy is spread across many directions and even
+  small-magnitude weights carry signal. That is a *structural* reason a VLA has no cheap weights, and
+  it is the cleanest available explanation for why this project found every knob degenerate: a
+  policy whose weight spectrum is flat has no slack to give up gradually.
+
+  **GLUESTICK, their method.** Per linear layer, take the gap `W_gap = W_dense − W_pruned`, keep its
+  top-`r` singular directions (`A = U_r Σ_r`, `B = V_r`), and apply at inference as
+  `h(x) = W_pruned·x + A(Bᵀx)`. Training-free, pruning-agnostic, one-time offline SVD. Costs
+  `O((d_in + d_out)·r)` on top of the sparse matmul against `O(d_in·d_out)` dense. At r=500 it
+  recovers ~50% of lost success (LIBERO mean −35.7 vs Full Sparse −72.4).
+
+  Their Table 2, change in success relative to dense, averaged over OpenVLA and WorldVLA:
+
+  | method | Spatial | Object | Goal | Long | mean |
+  |---|---|---|---|---|---|
+  | Full Sparse | −85.2 | −72.4 | −76.2 | −55.8 | −72.4 |
+  | Sparse language backbone | −69.5 | −57.3 | −58.5 | −49.3 | −58.7 |
+  | Memory-matched sparse LBB | −71.6 | −57.9 | −57.8 | −49.8 | −59.3 |
+  | GLUESTICK-500 | −32.8 | −34.9 | −32.9 | −42.2 | −35.7 |
+
+  **Why this is the knob this project needed.** `r` interpolates the endpoints *exactly* — r=0 is the
+  pruned model, r=min(d_in,d_out) reconstructs dense — and monotonically between them by
+  Eckart–Young. So unlike K, T_a, resolution and VLM depth, it cannot be degenerate by construction.
+  Implemented in [`sim/compress.py`](sim/compress.py) with a self-check that verifies all three
+  properties (full rank → dense to 2e-06, r=0 bit-equal to pruned, residual falls 4.88 → 2.07 →
+  1.18 → 0.00).
+
+  **The gaps, each checked against the full text.**
+  1. **No efficiency is measured anywhere in the paper.** No latency, no throughput, no energy, no
+     watts. Power is *cited* (Han et al., 2016) and never measured; the only efficiency axis they
+     quantify is VRAM. So the efficiency half of their efficiency–accuracy trade is unquantified —
+     and that is exactly this project's instrument.
+  2. **One rank.** They report GLUESTICK-500 only, so the accuracy-vs-rank curve and its knee are
+     absent. `r` is their own headline hyperparameter and its sweep is not in the paper.
+  3. **No success-vs-sparsity curve.** Only dense and 50% 2:4. The shape in between is unmeasured;
+     `sim/run_compress_screen.sh` measures it.
+  4. **Synchronous evaluation, so their correction's latency is free.** Nothing in the paper has a
+     delay, an action chunk executing against a clock, or an async controller. On real hardware the
+     correction's extra matmul raises L, which raises `d`, which costs success — so the rank that is
+     best for them is not the rank that is best on a robot. **That is our contribution and it needs
+     no sparse-kernel work**, because the correction is real float matmul even in our harness.
+  5. **The safety result is striking but confounded.** Unsafe-episode rate *rises* under pruning
+     (33.4% → 46.4%/51.6%). At 0.0% success, though, a pruned model is flailing for the full episode,
+     so more collisions may be a consequence of failing rather than of being less safe per unit of
+     progress. They do not normalise by episode length or by progress.
+
+  **Reproduced on our side (2026-12-07):** 2:4 magnitude sparsity on SmolVLA scored **0/2 at d=0**
+  against a dense 16/20 = 80%, i.e. the collapse transports to a 500M policy a tenth the size of
+  OpenVLA. Note this is *magnitude*, not Wanda; the paper found both go to 0.0%, so magnitude is a
+  fair screen, but a magnitude cliff does not prove a Wanda cliff at the same level.
+
+  **The full screen (2026-12-08), seed 6000, n=20, d=0, `libero_spatial[0]`, paired initial states.**
+  `sim/run_compress_screen.sh` → `analysis/compress_screen.py`. This measures the curve the paper does
+  not report: it has dense and 50% 2:4 and nothing in between.
+
+  | setting | success | % of dense | paired vs dense |
+  |---|---|---|---|
+  | dense | 16/20 (80%) | 100% | reference |
+  | sparsity 0.1 | 12/20 (60%) | 75% | 4–0, p=0.1250 |
+  | sparsity 0.2 | 14/20 (70%) | 88% | 3–1, p=0.6250 |
+  | sparsity 0.3 | 9/20 (45%) | 56% | 8–1, **p=0.0391** |
+  | sparsity 0.4 | 0/20 (0%) | 0% | 16–0, **p<0.0001** |
+  | sparsity 0.5 | 0/20 (0%) | 0% | 16–0, **p<0.0001** |
+  | 2:4 | 0/20 (0%) | 0% | 16–0, **p<0.0001** |
+  | 8-bit weights | 15/20 (75%) | 94% | 1–0, p=1.0000 |
+  | 6-bit weights | 16/20 (80%) | 100% | 1–1, p=1.0000 |
+  | 4-bit weights | 6/20 (30%) | 38% | 12–2, **p=0.0129** |
+
+  **G-A PASS, G-B PASS, G-C knee at sparsity 0.3.** Sparsity is a *dial* from 0 to 0.3 and a *cliff*
+  at 0.4 — so there are usable intermediate operating points, which is what every earlier knob lacked.
+
+  **Quantization has its own cliff, between 6 and 4 bits.** 6-bit is free (80%, identical to dense);
+  4-bit costs 50 points and resolves. **This corrects a claim made earlier in the day** that
+  quantization is uniformly degenerate — it is degenerate only down to 6 bits. It sits in tension with
+  ActTune (W4A8/W4A4 at 97–98% where our naive 4-bit is 30%), and the likely resolution is that the
+  gap *is* their method: AWQ calibration, action-Jacobian weighting and a per-layer decision tree,
+  against our uniform round-to-nearest on all 526 layers. Confounded by model size (500M is more
+  quantization-sensitive than 7B) and by weight-only vs weight-and-activation, so read it as a measure
+  of what their calibration buys and not as a refutation.
+
+  **GLUESTICK's rank is DEAD on SmolVLA (2026-12-08), and the reason is arithmetic.** Seed 7000,
+  n=20, d=0, `sim/run_gluestick_sweep.sh` → `analysis/gluestick_sweep.py`.
+
+  | rank | success | L_med ms | vs dense |
+  |---|---|---|---|
+  | dense | 15/20 (75%) | 314.9 | reference |
+  | 0 (pruned) | 0/20 | 319.8 | 15–0, **p=0.0001** |
+  | 8 | 0/20 | 376.7 | 15–0, **p=0.0001** |
+  | 32 | 0/20 | 384.5 | 15–0, **p=0.0001** |
+  | 128 | 0/20 | 418.0 | 15–0, **p=0.0001** |
+  | 512 | 0/20 | 547.9 | 15–0, **p=0.0001** |
+
+  **G-1 FAIL** — every rank sits at the pruned floor, so there is no intermediate operating point and
+  rank is a switch, not a dial. **G-2 PASS** — rank costs 228.1 ms end to end, monotone, 4.56 control
+  ticks. **G-3 FAIL** — every `E_succ` is infinite because p=0.
+
+  **This is NOT a bug: the correction demonstrably works.** Frozen observation, identical sampling
+  noise, CPU: mean |action − dense| is **0.679 at rank 0 and 0.167 at rank 512**, so the correction
+  closes **75% of the output gap** — and rank 0 vs rank 512 differ by 0.737, which rules out a
+  bypassed `forward`. So the knob recovers the weights and the policy's *outputs*, and recovers
+  **none** of the task success. That is the standing warning about self-consistency metrics
+  (`knob_screen.py`: "a SMALL deviation proves nothing... it cannot tell a good action from a
+  confident wrong one") landing exactly as written — 75% of the deviation closed, 0 of 15 episodes
+  back.
+
+  **The arithmetic that kills it.** 2:4 removes 254M weights across the 526 layers. The correction
+  bank is `R·(d_in + d_out)` per layer, so **break-even is rank 247** — above that the bank costs more
+  memory than the pruning saved (rank 512's bank is 495M params, a net **+241M** against dense). Every
+  rank inside the useful range ≤247 scores 0/20. **So on this policy there is no rank that both
+  recovers success and saves memory**, and the ranks that might recover (near full rank, which
+  reconstructs dense exactly) are not compression at all.
+
+  **Why it works for them and not for us, which sharpens their own mechanism.** They report rank 500
+  recovering ~50% of lost success on OpenVLA-7B, whose layers are ~4096 wide — so rank 500 is ~12% of
+  full rank. Ours is rank 512 on ~960-wide layers = **53% of full rank, five times more relative
+  correction, for zero recovery.** So the difference is not rank, it is the model: their flat-spectrum
+  finding says VLA signal is spread across all directions, and a 500M policy has no redundancy to
+  spare once half its weights are gone. Their mechanism, taken to its conclusion, predicts our result.
+
+  Incidental and worth knowing: rank 8 already costs **+57 ms** over rank 0 for a bank of only 8M
+  params. The correction's cost is **launch-overhead-bound, not FLOP-bound** — it is 526 extra tiny
+  matmuls — so its measured cost is far worse than its FLOP count suggests on this hardware.
+
+  **B3, partly answered (2026-12-08).** All 10 `libero_spatial` tasks at d=4 and d=8, n=20, seed 8000,
+  `analysis/task_distribution.py`. Delay tolerance in points of success lost per tick: min −3.8, Q1
+  −1.6, **median 0.6**, Q3 2.8, max 5.0, IQR 4.4. **G-2 PASS: task 0 (2.5 pts/tick) sits inside the
+  IQR**, so the project's single-task results are not built on an outlier task, and B3 narrows to a
+  caveat about success *level*. **But G-3 fails: 0 of 10 tasks resolve at p<0.05, and 4 of 10 have a
+  negative slope** (success rose with delay). At n=20 the d=4→d=8 bracket is inside the noise band for
+  most of the suite, so the IQR is an **upper bound** on the true spread, not an estimate of it. Do
+  not quote a max/min ratio from it.
 
   **The critique we can make, priced (`analysis/acttune_budget.py`):** a percentage latency budget
   cannot see a quantisation boundary. **13 of our 24 measured states cross a delay step inside
@@ -312,12 +506,124 @@ actually couples.
   and pushed d from 3 to 4. A 7.4% power saving destroyed by crossing a boundary it had 0.3 ms of
   room on.
 
-  **Unverified but possibly larger than the experiment: the float16 prefix is ~3.9× faster than
-  float32** (L_est 204.8→52.7 ms at gpu1300, 621.8→149.7 ms at gpu408 — far more than the 2× byte
-  reduction explains, so float32 is probably missing tensor cores). `gpu1300 + float16 + emc2133` is
-  60.8 ms, **d=2 at both 20 and 30 Hz**, rough `E_succ` ≈ 340 J against the current best 355 J.
-  **Do not adopt it as the operating point:** this is prefix-only, and there is no accuracy check on
-  an fp16 prefix because MPS aborts on mixed-dtype matmul (B6).
+  **The float16 prefix is ~3.9× faster than float32 — and that win is ALREADY BANKED. Closed
+  2026-12-08; B6 is moot.** The 3.9× replicates exactly on the AGX
+  (`bench/prefix_precision_check.py`, gpu1300, 12 rounds): **186.0 → 47.9 ms, 3.88×**, confirming
+  float32 misses tensor cores. But the comparison was against a configuration the project never ran.
+  **The shipped checkpoint's VLM is already bfloat16** (`--dtype native` = "VLM and expert in bf16,
+  projections in fp32"), and **bf16 measures 46.1 ms — statistically tied with fp16's 47.9 ms**
+  (4.03× vs 3.88×). The speedup is a tensor-core effect, not an fp16 effect, and bf16 already
+  collects it. Composition confirms it: 46.1 ms bf16 prefix + 45.6 ms expert = 91.7 ms, which is
+  exactly the `native` latency measured at `MAXN_gpu1300_emccap2133`. **Switching the prefix to fp16
+  would cost +1.8 ms.** The earlier 60.8 ms figure compared an fp16 prefix against an fp32 baseline
+  and is not a saving against anything deployed. Do not quote it.
+
+  **The accuracy objection (B6) is answered anyway, and the answer is the useful part.** The right
+  bar was never fp32 — it is the bf16 the checkpoint already ships. Relative deviation from an fp32
+  reference: **fp16 2.82e-03 (vision) / 2.86e-02 (text) against bf16 2.18e-02 / 1.17e-01** — so fp16
+  is **7.7× more accurate on the vision tower and 4.1× on the text stack**, at the same latency, with
+  every output finite (largest |output| 30.9 against fp16's 65504 ceiling, so overflow was never a
+  real risk here). **Design note: if running half precision, fp16 strictly dominates bf16 on this
+  model** — same speed, less deviation. That is free numerical margin, not a speedup.
+
+  ### Phase-conditioned delay: the controller works, and the hardware is what bounds it (2026-12-08)
+
+  `sim/run_phase_delay.sh` with `PHASE_LIST`/`SEED` → `sim/results/phase_retreat.csv` →
+  `analysis/phase_delay_grade.py`. n=50, seed 9000, `libero_spatial[0]`, paired on initial state.
+  d=2 (100 ms) for the whole episode except one phase at d=14 (700 ms), a **7× latency increase**.
+
+  | phase at d=14 | share of episode | success | vs all-fast reference |
+  |---|---|---|---|
+  | *(none, reference)* | — | 39/50 (78%) | reference |
+  | **retreat** | **22.9%** | **39/50 (78%)** | **1–1 discordant, p=1.0000** |
+  | place | 6.7% | 26/50 (52%) | 13–0, **p=0.0002** |
+  | grasp *(n=10 pilot)* | 4.0% | 9/10 | — |
+  | transport *(n=10 pilot)* | 1.8% | 9/10 | — |
+  | reach *(n=10 pilot)* | 64.2% | **0/10** | catastrophic |
+
+  **`retreat` tolerates a 7× delay increase for literally nothing** — identical success, one episode
+  flipped each way. It had never been tested because it was missing from `run_phase_delay.sh`'s
+  hardcoded phase list by omission, not by design. `place` resolves *worse*, which corrects the
+  pilot's ambiguous 6/10.
+
+  **G-1 PASS** (28.7% tolerant), **G-2 PASS** (reference replicates inside the pilot interval),
+  **G-3 PASS but it cuts the prize**: a devfreq change takes **441 ms to stabilise** (P1 G3, n=40),
+  and grasp (341 ms) and transport (154 ms) are *shorter than two switches*. So the **switchable duty
+  cycle is `retreat` alone, 22.9%** — one contiguous 1953 ms phase.
+
+  **So the trigger problem is solved and it was never the algorithmic knobs.** The knob a controller
+  needs is the power state; what was missing was a signal saying when a slow clock is affordable, and
+  phase is that signal, with a measured p=1.0 licence over 22.9% of the episode.
+
+  **But priced in joules the controller is worth −3.9% of SoC energy and −1.1% of `E_succ`** — the
+  same order as the 1.0% decoupling gap. Two measured reasons, both structural:
+
+  1. **The arm is 71% of `E_succ`.** Every SoC saving is diluted 3.6× before it reaches the metric.
+  2. **The licence exceeds the hardware's range.** Retreat permits 700 ms; the *entire* measured
+     power table spans **L = 96.2–239.8 ms** with busy power 12.9–27.7 W. There is no state slow
+     enough to spend the licence on, so the controller captures only the 96 → 178 ms step
+     (`MAXN_gpu1300_emccap2133` → `MAXN_gpu408`, both `trt_fp16_expert`).
+
+  **This reframes the whole project's negative, and the reframing scales UP.** H1/H2 are not
+  unsupported because no knob couples — a phase-triggered power knob demonstrably couples, at p=1.0
+  over a fifth of the episode. They are bounded because a 500M policy on this board is too *fast* and
+  an arm is too *energy-hungry* for compute scheduling to matter. On a 7B VLA the prefix would run
+  near 700 ms, which is exactly the size of the licence we measured; and on a platform where compute
+  is a larger share of total energy than a 6-DOF arm allows, the same 3.9% of SoC would land intact.
+  **State the bound and the two things that lift it; do not report this as "no knob couples".**
+
+  ### Phase-conditioned chunk HORIZON: the last knob, and it is a negative (2026-12-08)
+
+  `sim/run_phase_horizon.sh` → `analysis/phase_horizon_grade.py`. n=50, seed 9500, d=4, paired.
+  T_a=40 during the named phase, T_a=20 elsewhere. The reference is static **T_a=20** because that is
+  the measured `E_succ` optimum — beating T_a=10 would prove nothing already known.
+
+  | hi-horizon phase | share of steps | success | J/step | `E_succ` | vs static T_a=20 |
+  |---|---|---|---|---|---|
+  | *(none, static 20)* | 0% | 39/50 (78%) | 0.4409 | **309 J** | reference |
+  | retreat | 13.4% | 38/50 (76%) | 0.4369 | 326 J | 1–0, p=1.0000 |
+  | **reach** | **53.7%** | **29/50 (58%)** | 0.4248 | 536 J | 15–5, **p=0.0414** |
+  | *(all, static 40)* | 100% | 30/50 (60%) | 0.4110 | 503 J | 14–5, p=0.0636 |
+
+  **G-3 FAIL: nothing beats static T_a=20. Pin the horizon; a dynamic one adds nothing.**
+
+  **The informative part is WHY, and it closes the ramp-vs-lag door.** `reach` is the phase you would
+  most want to coast through — 64% of the episode — and it is the one that **resolves worse** under a
+  long horizon. It already could not tolerate a constant lag (0/10 at d=14,
+  `sim/results/phase_delay.csv`). So reach refuses *both* forms of staleness, and the staleness
+  split's ramp-≠-lag finding does **not** rescue it. The honest mechanism: **`reach` is
+  closed-loop-critical**, which is what a phase that visually servos toward a target should be.
+  `retreat` is free (1–0 discordant) but it is 13.4% of steps and buys nothing — `E_succ` still rises
+  5.5% because success dipped two episodes.
+
+  **Two caveats that limit how hard this can be pushed.**
+  1. **The share moved under the knob.** `reach` was 64.2% of steps in the delay runs and **53.7%**
+     here, because a long chunk changes reach's own duration. That is the feedback
+     `run_phase_horizon.sh` declares it cannot control for (no dose — at T_a=40 a whole episode is
+     two chunks, so any useful dose covers all of it). A FAIL therefore cannot fully separate "reach
+     dislikes long chunks" from "long chunks keep the arm in reach"; the resolved direction holds
+     either way.
+  2. **`all` (static T_a=40) is 18 points down and does NOT resolve (p=0.0636).** At n=50 the Wilson
+     half-width is ~14 points, so this is **underpowered, not equivalent.** The first version of this
+     script's G-2 gate called it "free" on `p >= 0.05` alone and printed "no controller needed" —
+     wrong, and corrected in place. **Non-inferiority needs the point estimate inside a stated margin
+     as well as a non-significant test.** Recorded because the gate was pre-stated and still wrong:
+     a pre-stated gate can encode a logical error, and being pre-stated does not launder it.
+
+  **So T_a=20 static is the project's answer and its headline.** The level replicates across two
+  seeds (40/50 = 80% at seed 5000, 39/50 = 78% at seed 9500) and the `E_succ` figures agree
+  (292 J, 309 J). The −41.4% against T_a=10 rests on one paired contrast at **p=0.0490**, which is a
+  single episode from not resolving — **harden that before anything is written up.** The cheap route
+  is one static-T_a=10 cell at seed 9500, which pairs against the `none` cell above on the same 50
+  initial states.
+
+  **Knob hunt closed. Five algorithmic knobs tested, one works and it is not a dial:** K degenerate;
+  sparsity a cliff with no compute saving below it; quantization free to 6 bits with no measured
+  saving and a cliff at 4; GLUESTICK rank dead at every affordable rank; chunk horizon a **resolved
+  static win** and a failed controller. The power state couples by phase but is worth −1.1% of
+  `E_succ`. **84% of per-step energy at T_a=40 is the board sitting idle**, and `P_idle` was measured
+  insensitive to every clock knob (P1 G2, 7.7–9.8 W), so the remaining headroom is behind a knob
+  nobody has found.
 
   **Closed, do not re-open:** every CPU knob (clock, governor, cores-online, power gating). The rail
   is 17.1 W capable, inference uses 11% of it, and idle sits at **exactly one INA3221 LSB (242 mW at
