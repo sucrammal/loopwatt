@@ -541,35 +541,53 @@ actually couples.
   | transport *(n=10 pilot)* | 1.8% | 9/10 | — |
   | reach *(n=10 pilot)* | 64.2% | **0/10** | catastrophic |
 
-  **`retreat` tolerates a 7× delay increase for literally nothing** — identical success, one episode
-  flipped each way. It had never been tested because it was missing from `run_phase_delay.sh`'s
-  hardcoded phase list by omission, not by design. `place` resolves *worse*, which corrects the
-  pilot's ambiguous 6/10.
+  **RETRACTED 2026-12-08, same day: the `retreat` result was VACUOUS and the duty cycle does not
+  exist.** `retreat` read 39/50 against an identical 39/50 reference, and the reason is that the two
+  runs were *the same computation*. A successful episode ends at task completion, before the arm
+  ever retreats: mean retreat length is **4.1 steps in a success and 83.2 in a failure**, and
+  `chunk_d` shows the high delay launched a chunk in only **6 of 50 episodes — 1 of the 39
+  successes.** 38 of 39 were bit-identical to the reference.
 
-  **G-1 PASS** (28.7% tolerant), **G-2 PASS** (reference replicates inside the pilot interval),
-  **G-3 PASS but it cuts the prize**: a devfreq change takes **441 ms to stabilise** (P1 G3, n=40),
-  and grasp (341 ms) and transport (154 ms) are *shorter than two switches*. So the **switchable duty
-  cycle is `retreat` alone, 22.9%** — one contiguous 1953 ms phase.
+  **Caught by a byte-identical video.** Two clips recorded for the website, `d700@none` and
+  `d700@retreat` at seed 9000 ep0, had the same md5. Nothing in the numbers would have exposed
+  this — 39/50 vs 39/50 with 1–1 discordant looks like a clean null, and a null is what the gate
+  was written to reward.
 
-  **So the trigger problem is solved and it was never the algorithmic knobs.** The knob a controller
-  needs is the power state; what was missing was a signal saying when a slow clock is affordable, and
-  phase is that signal, with a measured p=1.0 licence over 22.9% of the episode.
+  **The root cause is a share computed over the wrong population.** The 22.9% figure came from
+  averaging phase durations over ALL episodes in `phase_delay.csv`, where failures run the full 280
+  steps and a lost policy flails in "retreat" for ~83 of them. Over successes only, retreat is
+  **5.0%** and usually zero. Every number built on 22.9% is void: the "28.7% tolerant", the "22.9%
+  switchable duty cycle", and the **−3.9% SoC / −1.1% `E_succ`** valuation, which assumed a fifth of
+  the episode ran at the slow state.
 
-  **But priced in joules the controller is worth −3.9% of SoC energy and −1.1% of `E_succ`** — the
-  same order as the 1.0% decoupling gap. Two measured reasons, both structural:
+  **`analysis/phase_delay_grade.py` now has a G-0 exposure gate** that counts how many *successful*
+  episodes ever launched a chunk at the high delay and marks a cell VACUOUS below half. **A gate
+  that can pass because the treatment never applied is not a gate** — this is the second
+  gate-design error of the day, after `phase_horizon_grade.py` read p≥0.05 as equivalence.
+
+  **What actually survives, and it is a clean negative.**
+
+  | phase at d=14 | share of a SUCCESS | exposed? | success | vs reference |
+  |---|---|---|---|---|
+  | *(none, reference)* | — | — | 39/50 (78%) | reference |
+  | **place** | 8.2% | **39/50 — yes** | 26/50 (52%) | 13–0, **p=0.0002, worse** |
+  | reach *(n=10 pilot)* | 73.9% | yes | 0/10 | catastrophic |
+  | retreat | 5.0% | **1/39 — NO** | 39/50 (78%) | **vacuous, not tested** |
+  | grasp, transport *(n=10)* | 5.0%, 2.2% | — | 9/10, 9/10 | too short to switch into (341, 154 ms vs a 441 ms settle) |
+
+  **Duty cycle at n=50: 0%.** Including the n=10 pilots it is 7.2%, and both of those phases are
+  shorter than a single clock transition. **So there is no usable phase-conditioned power
+  controller on this task** — `reach` is three quarters of a successful episode and cannot tolerate
+  delay, `place` resolves worse, and the only phases that might be free are too brief to switch
+  into. Report this, not a 22.9% licence.
+
+  **The two structural bounds below still hold and are unaffected** — they were measured
+  independently of the phase result.
 
   1. **The arm is 71% of `E_succ`.** Every SoC saving is diluted 3.6× before it reaches the metric.
-  2. **The licence exceeds the hardware's range.** Retreat permits 700 ms; the *entire* measured
-     power table spans **L = 96.2–239.8 ms** with busy power 12.9–27.7 W. There is no state slow
-     enough to spend the licence on, so the controller captures only the 96 → 178 ms step
-     (`MAXN_gpu1300_emccap2133` → `MAXN_gpu408`, both `trt_fp16_expert`).
+  2. **The hardware range is narrower than any licence.** The *entire* measured power table spans
+     **L = 96.2–239.8 ms** with busy power 12.9–27.7 W.
 
-  **This reframes the whole project's negative, and the reframing scales UP.** H1/H2 are not
-  unsupported because no knob couples — a phase-triggered power knob demonstrably couples, at p=1.0
-  over a fifth of the episode. They are bounded because a 500M policy on this board is too *fast* and
-  an arm is too *energy-hungry* for compute scheduling to matter. On a 7B VLA the prefix would run
-  near 700 ms, which is exactly the size of the licence we measured; and on a platform where compute
-  is a larger share of total energy than a 6-DOF arm allows, the same 3.9% of SoC would land intact.
   **State the bound and the two things that lift it; do not report this as "no knob couples".**
 
   ### Phase-conditioned chunk HORIZON: the last knob, and it is a negative (2026-12-08)

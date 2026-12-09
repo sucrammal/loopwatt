@@ -792,7 +792,17 @@ def main():
             import imageio.v3 as iio
             vd = Path(a.video_dir)
             vd.mkdir(parents=True, exist_ok=True)
-            name = f"{a.suite}_t{a.task_id}_k{a.k}_ta{a.ta}_ep{ep}_{'ok' if ok else 'fail'}.mp4"
+            # The knob has to be in the filename. Without it every cell of a sweep collapses
+            # onto two names (..._ok.mp4 and ..._fail.mp4) and silently overwrites the last one,
+            # which is exactly what a comparison set must not do.
+            knob = "_".join(x for x in [
+                row["compress"] if row["compress"] != "dense" else "",
+                f"d{a.d_hi:.0f}@{a.phase_hi}" if a.phase_hi else "",
+                f"ta{a.ta_hi}@{a.phase_ta_hi}" if a.phase_ta_hi else "",
+                f"{a.dtype}" if a.dtype else ""] if x).replace(":", "").replace(".", "")
+            name = (f"{a.suite}_t{a.task_id}_k{a.k}_ta{a.ta}"
+                    f"{'_' + knob if knob else '_dense'}_s{a.seed}_ep{ep}"
+                    f"_{'ok' if ok else 'fail'}.mp4")
             iio.imwrite(vd / name, np.stack(frames), fps=20, codec="libx264")
             print(f"       video -> {vd / name}  ({len(frames)} frames)")
         env.close()
