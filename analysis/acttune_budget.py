@@ -42,7 +42,8 @@ RUN: python3 analysis/acttune_budget.py
 
 import sys
 
-from e_succ_frontier import SUCCESS, SUCCESS_N, E_ARM_OK_J, E_ARM_FAIL_J, success_rate
+from e_succ_frontier import (SUCCESS, SUCCESS_N, SUCCESS_NOBS, SUCCESS_RATE, SUCCESS_SRC,
+                             E_ARM_OK_J, E_ARM_FAIL_J, success_rate)
 from slack_value import cells
 
 BUDGET = 0.10          # ActTune's stated latency budget, Section 3.4.
@@ -67,9 +68,19 @@ def e_succ_at(d, e_chunk):
 
 def main(path):
     rows = cells(path)
-    print("ActTune's +10% latency budget applied to our measured AGX states, "
-          f"priced on the n={SUCCESS_N}/point SmolVLA delay curve (LIBERO 20 Hz, dt={DT_MS:.0f} ms)")
-    print(f"success curve: {SUCCESS}\n")
+    print("ActTune's +10% latency budget applied to our measured AGX states, priced on the "
+          f"measured SmolVLA delay curve\n({SUCCESS_SRC}, LIBERO 20 Hz, dt={DT_MS:.0f} ms)")
+    # The header used to claim "n=50/point". It was never true of the shipped curve and is not true
+    # of the measured one either: n runs from 10 to 170 across the points, and the d=2 arm that the
+    # steepest part of the curve depends on is the THINNEST. Print the real n so no reader assumes
+    # a uniform 50, and so a thin point is visible at the moment its number is used.
+    print("success curve (rate, n): "
+          + "  ".join(f"d={d}:{100 * SUCCESS_RATE[d]:.0f}%/n={SUCCESS_NOBS.get(d, '?')}"
+                      for d in sorted(SUCCESS_RATE)))
+    thin = [d for d, n in SUCCESS_NOBS.items() if n < 50]
+    if thin:
+        print(f"  NOTE: d={thin} have n<50, below this project's measured resolution floor. "
+              "Any cost quoted at those delays is provisional.")
     print(f"  {'state':<32} {'dtype':<16} {'L ms':>6} {'d':>2} {'free ms':>7} "
           f"{'+10% ms':>7} {'d after':>7} {'E_succ J':>8} {'after':>8} {'cost':>7}")
 
