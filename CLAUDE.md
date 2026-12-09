@@ -656,6 +656,56 @@ actually couples.
   T_a=20 wins on accuracy AND on energy, so it is a strict improvement, not a trade — the only knob
   in the project of which that is true.
 
+  ### Delay intolerance is NOT about grasp precision (2026-12-08). Hypothesis refuted.
+
+  `sim/run_push_task.sh` → `analysis/push_task.py`. `libero_goal[5]`, *"push the plate to the front
+  of the stove"* — the only **non-prehensile** task in the suites we have: no grasp, no instant
+  where millimetre precision gates success. n=50/cell, seed 11000, T_a=20, paired.
+
+  | d | ms | success | vs previous d |
+  |---|---|---|---|
+  | 2 | 100 | 42/50 (84%) | — |
+  | 4 | 200 | 35/50 (70%) | 10–3, p=0.0923 (underpowered, not null) |
+  | 8 | 400 | 12/50 (24%) | 24–1, **p=0.0000** |
+  | 12 | 600 | 0/50 (0%) | 12–0, **p=0.0005** |
+
+  **The prediction was that a task with no grasp would be FLATTER. It is 2.1× STEEPER.**
+
+  | task | grasp | d=4→8 slope |
+  |---|---|---|
+  | `libero_object[0]` | easy | **−1.5** pts/tick |
+  | `libero_spatial[0]` | hard | **−5.5** pts/tick |
+  | **`libero_goal[5]`** | **none** | **−11.5** pts/tick |
+
+  Well outside the ±3.5 pts/tick noise band at n=50, and the d=4→8 step is resolved at p=0.0000.
+  **So grasp precision is not the mechanism, and the hypothesis stated earlier this session is
+  dead.**
+
+  **A better candidate, consistent with all three tasks and NOT YET TESTED: delay tolerance tracks
+  how continuously the task couples action error into object state.** Once an object is *grasped*
+  it is rigidly attached — stale actions move arm and object together and the relative pose
+  survives, so only grasp and release are precision-critical instants. A *pushed* object is coupled
+  only through contact, continuously: every stale action displaces it wrongly, nothing re-attaches
+  it, and there is no re-grasp to recover. That orders the three tasks correctly (held-most-of-
+  episode 1.5 → precise-placement 5.5 → never-held 11.5). **Label it a hypothesis; one experiment
+  that would separate it from an episode-length confound is a long-horizon grasping task, where
+  episodes are long but the object is held throughout.**
+
+  **Confound to state: the pushing task runs ~125 steps against `spatial[0]`'s ~80.** More steps is
+  more chunks is more accumulated staleness, so length alone could produce some of the slope. It
+  cannot easily produce 2.1×, but it is not ruled out.
+
+  **The practical consequence runs the WRONG way for power tuning.** The optimum here is **d=2 at
+  270 J**, earlier than `spatial[0]`'s d=4 — so a non-prehensile task buys *less* latency budget,
+  not more, and the zero-delay-step screening rule binds harder. There is no "flatter task where
+  the power knob pays".
+
+  **What this does to B3.** It strengthens the claim it was meant to test. Delay tolerance now
+  spans **1.5 to 11.5 pts/tick — 7.7× across three tasks**, with the extremes resolved rather than
+  inferred from an IQR in which 0 of 10 slopes resolved. *"The value of power tuning is set by the
+  task's delay tolerance, which varies ~8×"* is better supported than before; what is gone is the
+  tidy explanation for *why*.
+
   **Knob hunt closed. Five algorithmic knobs tested, one works and it is not a dial:** K degenerate;
   sparsity a cliff with no compute saving below it; quantization free to 6 bits with no measured
   saving and a cliff at 4; GLUESTICK rank dead at every affordable rank; chunk horizon a **resolved
