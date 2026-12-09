@@ -656,6 +656,53 @@ actually couples.
   T_a=20 wins on accuracy AND on energy, so it is a strict improvement, not a trade — the only knob
   in the project of which that is true.
 
+  ### H5 SURVIVES: delay tolerance is about coupling, not episode length (2026-12-09)
+
+  `sim/run_gapfill.sh` → `analysis/overnight_gates.py`. The confound was that `libero_goal[5]`
+  (pushing, −11.5 pts/tick) runs ~125 steps against `libero_spatial[0]`'s ~80, so accumulated
+  staleness over a longer episode could have produced the slope by itself. `libero_10[3]` ("put the
+  black bowl in the bottom drawer and close it") breaks the tie: **~360-step episodes, the longest
+  in the project, with the object GRASPED and held throughout.** n=50/cell, seed 12000, T_a=20.
+
+  | d | success | |
+  |---|---|---|
+  | 2 | 39/50 (78%) | |
+  | 4 | 45/50 (90%) | |
+  | 8 | 40/50 (80%) | **d=4→8 slope +2.5 pts/tick** (8–3, p=0.2266) |
+
+  **+2.5 pts/tick — identical to `libero_spatial[0]`'s 2.5 at a quarter of the episode length, and
+  nowhere near the pushing task's 11.5.** So **episode length is not the driver** and H5 survives:
+  delay tolerance tracks how continuously the task couples action error into object state. A
+  grasped object is rigidly attached and forgiving; a pushed one is coupled only through contact
+  and is not.
+
+  **Caveat to carry: the curve is non-monotone.** d=4 (90%) reads *above* d=2 (78%). Both n=50 with
+  overlapping intervals, so it is consistent with noise, but it means the slope estimate rests on
+  d=4 being the high point and should be quoted as "flat to d=8" rather than as a clean gradient.
+
+  ### The compute-side ceiling is CONDITIONAL, not 3.1% (2026-12-09, corrected same day)
+
+  The claim "no kernel is worth writing" was priced at **3.1% of `E_succ`** for free compute
+  (L→0), and that price assumed **faster inference buys no success**. The d=0 vs d=2 cell was run
+  to check exactly that assumption, and it does not settle it. Seed 11000, n=50 paired, T_a=20:
+  **d=0 42/50 (84%) against d=2 38/50 (76%), 2–6 discordant, p=0.2891.**
+
+  The pre-stated gate reads that as PASS, and it is satisfied as written. **But the point estimate
+  is +8.0 points for d=0, and this project measured its own resolution floor at n=50** — a
+  14-point gap went unresolved there (`analysis/ta_harden.py`, p=0.1185) and resolved only at
+  n=100. So p=0.2891 on 8 points means *underpowered*, and taking the PASS at face value would be
+  the precise error the B4 audit exists to catch. Both branches priced at the operating point:
+
+  | | free compute (L→0, reaching d=1) is worth |
+  |---|---|
+  | +8 points is noise | **−2.3%** of `E_succ` |
+  | +8 points is real | **−22.0%** of `E_succ` |
+
+  **A tenfold difference in the value of every kernel, quantization and engine effort, resting on
+  one unresolved contrast.** `sim/run_d0_seed2.sh` pools it to n=100 at seed 14000. Until it lands,
+  the defensible statement is *"the compute-side budget is between 2% and 22% and we cannot yet
+  tell which"* — **not** "a kernel buys nothing".
+
   ### K does not just fail to help — MORE denoising steps HURT, 20–34 points (2026-12-09)
 
   `sim/run_multimodal.sh` → `analysis/multimodal.py`. `libero_10[8]` "put both moka pots on the
