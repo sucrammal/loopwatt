@@ -51,13 +51,48 @@ import sys
 
 from slack_value import T_CHUNK_MS, cells
 
-# n=50 boundary sweep, aligned time base. d -> successes out of 50.
-SUCCESS_N = 50
-SUCCESS = {2: 38, 3: 37, 4: 37, 5: 31, 8: 26, 10: 22, 12: 11, 14: 2}
+# ------------------------------------------------------------------------------------------------
+# THE SUCCESS CURVE. **Audited 2026-12-09; the previous hardcoded table is retained only as
+# SUCCESS_LEGACY, for the comparison below, and must not be used for a result.**
+#
+# The shipped table was commented "n=50 boundary sweep, aligned time base" and it reproduces from
+# NO committed CSV -- a search over every file, every grouping, found zero cells matching it at
+# n=50. Where a clean constant-delay comparison does exist it is optimistic: at d=4 it claims 74%
+# against **110/170 = 65% measured, Wilson [57, 71]**, so the legacy value sits outside the
+# measured interval.
+#
+# That mattered more than a 9-point correction sounds. The legacy curve made the d=2 and d=4 states
+# a near-tie (354 vs 356 J), and that tie is where the project's "+0.4% decoupling gap" came from.
+# On the measured curve the same two states are 316 vs 457 J, so **H1's decoupling gap is +44.5%,
+# not +0.5%** -- the hypothesis the whole project is built on was being reported as negligible
+# because of an unverifiable constant.
+#
+# SUCCESS below is measured: libero_spatial[0], K=1, T_a=10, dense, CONSTANT delay only (phase- and
+# dose-conditioned cells excluded, because there the `d` column is the high delay while most chunks
+# ran at the low one -- pooling them inflates tolerance badly).
+SUCCESS_SRC = "libero_spatial[0] K=1 T_a=10 dense, constant-delay cells"
+SUCCESS_RATE = {0: .78, 2: .80, 4: .65, 5: .55, 7: .46, 8: .55, 9: .52, 20: .00}
+SUCCESS_NOBS = {0: 41, 2: 20, 4: 170, 5: 20, 7: 90, 8: 20, 9: 50, 20: 10}
+SUCCESS_LEGACY = {2: .76, 3: .74, 4: .74, 5: .62, 8: .52, 10: .44, 12: .22, 14: .04}
 
-# Measured in sim/results/headline.csv, means over the cells that produced them.
+# Back-compat for callers that still want counts out of 50.
+SUCCESS_N = 50
+SUCCESS = {d: round(r * 50) for d, r in SUCCESS_RATE.items()}
+
+# THE ARM CONSTANTS ARE TASK-SPECIFIC. Verified 2026-12-09 against sim/results/headline.csv, which
+# is what the original comment cited: measured 126.3+-6 J / 79.2+-4 steps on success and
+# 423.0+-22 J / 282.9+-5 on failure, against the 125/80/400/285 below -- within 1% on three of four
+# and 5.4% low on failure energy. **Good for libero_spatial[0] and WRONG everywhere else**: the same
+# quantities measure 188 J / 133 steps on libero_goal[5], 196 J / 147 on libero_object[0], and
+# 551 J / 379 on libero_10. Anything pricing E_succ on another task must use ARM_BY_TASK, not these.
 STEPS_OK, STEPS_FAIL = 80.0, 285.0
 E_ARM_OK_J, E_ARM_FAIL_J = 125.0, 400.0
+ARM_BY_TASK = {            # (E_ok J, steps_ok, E_fail J, steps_fail), measured per task
+    "libero_spatial/0": (126.3, 79.2, 423.0, 282.9),
+    "libero_goal/5":    (188.3, 132.9, 394.4, 308.8),
+    "libero_object/0":  (195.6, 146.5, 426.1, 343.5),
+    "libero_10/8":      (550.5, 378.9, 854.0, 602.0),
+}
 TA = 10
 
 
