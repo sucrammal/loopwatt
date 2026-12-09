@@ -628,12 +628,33 @@ actually couples.
      as well as a non-significant test.** Recorded because the gate was pre-stated and still wrong:
      a pre-stated gate can encode a logical error, and being pre-stated does not launder it.
 
-  **So T_a=20 static is the project's answer and its headline.** The level replicates across two
-  seeds (40/50 = 80% at seed 5000, 39/50 = 78% at seed 9500) and the `E_succ` figures agree
-  (292 J, 309 J). The −41.4% against T_a=10 rests on one paired contrast at **p=0.0490**, which is a
-  single episode from not resolving — **harden that before anything is written up.** The cheap route
-  is one static-T_a=10 cell at seed 9500, which pairs against the `none` cell above on the same 50
+  **So T_a=20 static is the project's answer and its headline, and it is now HARDENED at n=100
+  (2026-12-08).** `sim/results/ta_harden.csv` → `analysis/ta_harden.py`, d=4, paired within each
+  seed:
+
+  | seed | T_a=10 | T_a=20 | discordant | p |
+  |---|---|---|---|---|
+  | 5000 | 31/50 (62%) | 40/50 (80%) | 4–13 | 0.0490 |
+  | 9500 | 32/50 (64%) | 39/50 (78%) | 4–11 | 0.1185 |
+  | **pooled** | **63/100 (63%)** | **79/100 (79%)** | **8–24** | **0.0070** |
+
+  **G-1 PASS** (direction replicates on a fresh 50 initial states, and the magnitudes nearly
+  coincide: 62/64% against 80/78%). **G-2 PASS at p<0.01.**
+
+  **Read the per-seed split before quoting the pooled number.** Seed 9500 alone is **unresolved**
+  (p=0.1185) on a 14-point gap. So n=50 is underpowered for an effect this size and the original
+  p=0.0490 was partly luck — the pooling is what resolves it. That is a useful calibration for every
+  other n=50 cell in this repo, most of which are reported as "unresolved" and should be read as
+  *underpowered*, not as *no effect*.
+
+  Discordants pool across seeds because each seed is its own set of paired initial states; the
+  pairing stays inside each seed and only the discordant counts combine. This is NOT 100 shared
   initial states.
+
+  **On the pooled rates, `E_succ` is 484 J → 300 J, −38.0%** (both at `MAXN_gpu408
+  trt_fp16_expert`), slightly less than the −41.4% computed from seed 5000 alone. **Quote −38%.**
+  T_a=20 wins on accuracy AND on energy, so it is a strict improvement, not a trade — the only knob
+  in the project of which that is true.
 
   **Knob hunt closed. Five algorithmic knobs tested, one works and it is not a dial:** K degenerate;
   sparsity a cliff with no compute saving below it; quantization free to 6 bits with no measured
