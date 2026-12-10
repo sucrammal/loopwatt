@@ -78,6 +78,40 @@ difference between the two boards here. The AGX lands at `d=3`, inside the flat 
 at `d=4`, where latency is free. The Nano lands at `d=5`, past it. The 12-point success gap is
 not the Nano being a worse accelerator — it is the Nano falling off the shelf.
 
+## MEASURED: the Nano's own operating point (native)
+
+Phase 2 landed, so the power columns are now steady-state over 25 s windows rather than the
+sweep's 2.6-15.2 s ones. `analysis/nano_operating_point.py` picks:
+
+**`MAXN_SUPER_gpu612`** — L 293 ms, d=6, success 60%, duty 58.6%, e_chunk 4.193 J,
+**E_succ 506 J** (SoC 68.8 + arm 235.0, over p=0.60), arm share 77.4% (modelled).
+
+Set against the AGX's operating point, where the same script reads duty 19.2% and E_succ 355 J:
+
+| | AGX (`trt_fp16_expert`) | Nano (`native`) |
+|---|---|---|
+| duty cycle | 19.2% busy | **58.6% busy** |
+| removable share of SoC energy | 30.2% | 24-46% |
+| arm share of E_succ | 70.8% | 77.4% |
+| E_succ | 355 J | 506 J |
+
+The duty cycle is the interesting row. The AGX idles for four fifths of every control window,
+which is why so little of its SoC energy is reachable by any kernel. The Nano is busy for most
+of its window, so a larger share of its compute energy is in principle removable. **That is the
+one place where a compute knob should pay better on the smaller board** — and it is a
+within-board statement on each side, so it survives the rail incomparability.
+
+It is also not like-for-like yet: the AGX row is TensorRT and the Nano row is native PyTorch.
+Phase 3b fixes that.
+
+### The precision of the removable figure
+
+The steady-state rails carry a standard deviation around 1.1 W against a busy-minus-idle delta
+of 4-6 W, because the load is real SmolVLA inference with its own duty cycle inside the sampling
+window. Propagated, the removable share is **24-46% of SoC energy, not 35.4%**. The AGX replicate
+floor is 0.024 W, roughly fifty times tighter, so this is a Nano-specific limit on precision and
+the grader now prints the interval rather than the point estimate.
+
 ## PREDICTED, and the point of phase 3
 
 TensorRT on the action expert takes the AGX from 137.4 ms to 96.2 ms, a 1.43× speedup, moving it
@@ -97,7 +131,7 @@ the AGX's 64, so the engine build itself may not even succeed.
 | file | what | status |
 |---|---|---|
 | `results/smolvla_feasibility_nano.csv` | native grid, 8 clocks × 5 runs × 3 reps | MEASURED, 120 rows |
-| `results/rail_split_nano_steady.csv` | 25 s steady-state rails, SmolVLA K=1 load | phase 2, running |
+| `results/rail_split_nano_steady.csv` | 25 s steady-state rails, SmolVLA K=1 load | MEASURED, 24 rows, 4 states |
 | `results/rail_split_nano.csv` | CPU-only rail bracket, Dec 1 | MEASURED, 12 rows |
 | `results/chunk_bench.csv` | Diffusion Policy, both boards | MEASURED, 136 Nano rows |
 
