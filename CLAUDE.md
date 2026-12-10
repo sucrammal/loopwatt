@@ -680,7 +680,7 @@ actually couples.
   overlapping intervals, so it is consistent with noise, but it means the slope estimate rests on
   d=4 being the high point and should be quoted as "flat to d=8" rather than as a clean gradient.
 
-  ### The compute-side ceiling is CONDITIONAL, not 3.1% (2026-12-09, corrected same day)
+  ### The compute-side ceiling is 3.1% of `E_succ`, now RESOLVED at n=100 (2026-12-09)
 
   The claim "no kernel is worth writing" was priced at **3.1% of `E_succ`** for free compute
   (L→0), and that price assumed **faster inference buys no success**. The d=0 vs d=2 cell was run
@@ -698,10 +698,35 @@ actually couples.
   | +8 points is noise | **−2.3%** of `E_succ` |
   | +8 points is real | **−22.0%** of `E_succ` |
 
-  **A tenfold difference in the value of every kernel, quantization and engine effort, resting on
-  one unresolved contrast.** `sim/run_d0_seed2.sh` pools it to n=100 at seed 14000. Until it lands,
-  the defensible statement is *"the compute-side budget is between 2% and 22% and we cannot yet
-  tell which"* — **not** "a kernel buys nothing".
+  **RESOLVED by a second seed. The +8 points was noise.** `sim/run_d0_seed2.sh`, seed 14000, n=50
+  paired, came back **−4 points** (45/50 at d=2 against 43/50 at d=0, 3–1, p=0.6250), the opposite
+  direction. Pooled over 200 paired episodes:
+
+  | | pooled | 95% Wilson |
+  |---|---|---|
+  | d=0 | 85/100 (85%) | [76.7, 90.7] |
+  | d=2 | 83/100 (83%) | [74.5, 89.1] |
+
+  **5–7 discordant, exact p=0.7744, delta +2.0 points.** So **d=2 sits at the accuracy ceiling** and
+  faster inference buys **energy only**. Re-priced on the pooled 83% rate:
+
+  | scenario | L | `E_succ` | vs now |
+  |---|---|---|---|
+  | now, `MAXN_gpu408 trt_fp16_expert` | 178.2 ms | 268 J | — |
+  | int8 on the action expert only (−24% of L) | 135.4 ms | 266 J | **−0.7%** |
+  | int8 everywhere, perfect 2× pipeline | 89.1 ms | 264 J | **−1.5%** |
+  | **free compute, L→0** | 0 ms | 260 J | **−3.1%** |
+
+  **3.1% is the hard ceiling on everything compute-side** — kernels, quantization, sparsity, a
+  faster engine — because the board still draws `P_idle` = 7.62 W for the whole 50 ms control
+  period and the arm is ~77% of `E_succ`. With the success term now measured at zero, that 3.1% is
+  the *whole* budget rather than one term of it.
+
+  **So "do not write a sparsity or int8 kernel" is defensible**, and for a better reason than
+  difficulty: the only hardware pattern Orin accelerates is 2:4 structured, which cuSPARSELt and
+  TensorRT already implement and which **fails on accuracy here**; and the TensorRT path we have
+  covers only the action expert, a mean **23.7%** of latency, with the VLM prefix (~76%) already in
+  bf16.
 
   ### H1 has no support on EITHER axis: the decoupling gap is +0.0% (2026-12-09)
 
