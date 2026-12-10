@@ -9,6 +9,7 @@ Writes meta.json (shapes) and sample.pt (inputs + PyTorch reference outputs) for
 """
 import argparse
 import copy
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -19,6 +20,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from runtime.trt_smolvla import ExpertStep, StaticKV, patch_for_export, prefix_cache  # noqa: E402
 
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy  # noqa: E402
+
+# torch >= 2.9 defaults to the dynamo exporter, which needs onnxscript and emits a different
+# graph. export/export_onnx.py already pins the old path; match it, or the Nano engine would be
+# built from a different graph than the AGX's and the comparison would be meaningless.
+EXPORT_KW = {"dynamo": False} if "dynamo" in inspect.signature(torch.onnx.export).parameters else {}
 
 
 def synthetic_inputs(cfg, cams, dev, seed=0):
@@ -66,7 +72,7 @@ def main():
     onnx_path = out / "expert.onnx"
     torch.onnx.export(step, (x_t, t, pad_i, k32, v32), str(onnx_path), opset_version=17,
                       input_names=["x_t", "timestep", "prefix_pad", "prefix_k", "prefix_v"], output_names=["v_t"],
-                      do_constant_folding=True)
+                      do_constant_folding=True, **EXPORT_KW)
     meta = {"repo": a.repo, "cams": a.cams, "chunk_size": cfg.chunk_size, "max_action_dim": cfg.max_action_dim,
             "prefix_len": int(pad.shape[1]), "prefix_k_shape": list(k.shape), "attention_mode": cfg.attention_mode,
             "num_vlm_layers": cfg.num_vlm_layers, "onnx_mb": round(onnx_path.stat().st_size / 1e6, 1)}
