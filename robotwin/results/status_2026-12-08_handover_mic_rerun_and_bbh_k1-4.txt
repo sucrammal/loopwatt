@@ -1,0 +1,47 @@
+12-08T05:39:36Z QUEUE_START
+12-08T05:39:36Z SETUP_START
+12-08T05:40:21Z SETUP rt_env_ok
+12-08T05:49:04Z SETUP curobo_assets_ok
+12-08T05:49:08Z SETUP render_ok
+12-08T05:49:27Z SETUP_DONE
+12-08T05:49:27Z EVAL_START handover_mic K=1
+12-08T07:35:01Z   handover_mic K=1 s=0: Final batch success rate: 0/13 = 0.0%
+12-08T07:35:01Z   handover_mic K=1 s=1: Final batch success rate: 0/13 = 0.0%
+12-08T07:35:01Z   handover_mic K=1 s=2: Final batch success rate: 0/13 = 0.0%
+12-08T07:35:01Z   handover_mic K=1 s=3: Final batch success rate: 0/13 = 0.0%
+12-08T07:35:01Z RESULT handover_mic K=1 (trailing): 0/52
+12-08T07:35:01Z EVAL_START handover_mic K=2
+12-08T09:18:01Z   handover_mic K=2 s=0: Final batch success rate: 0/13 = 0.0%
+12-08T09:18:01Z   handover_mic K=2 s=1: Final batch success rate: 0/13 = 0.0%
+12-08T09:18:01Z   handover_mic K=2 s=2: Final batch success rate: 0/13 = 0.0%
+12-08T09:18:01Z   handover_mic K=2 s=3: Final batch success rate: 0/13 = 0.0%
+12-08T09:18:01Z RESULT handover_mic K=2 (trailing): 0/52
+12-08T09:18:01Z EVAL_START handover_mic K=4
+12-08T10:41:14Z   handover_mic K=4 s=0: Final batch success rate: 4/13 = 30.8%
+12-08T10:41:14Z   handover_mic K=4 s=1: Final batch success rate: 6/13 = 46.2%
+12-08T10:41:14Z   handover_mic K=4 s=2: Final batch success rate: 5/13 = 38.5%
+12-08T10:41:14Z   handover_mic K=4 s=3: Final batch success rate: 1/13 = 7.7%
+12-08T10:41:14Z RESULT handover_mic K=4 (trailing): 16/52
+12-08T10:41:14Z BBH_DATA_START
+12-08T10:41:23Z BBH_DATA episodes=50
+12-08T10:41:23Z BBH_TRAIN_START
+12-08T17:29:52Z BBH_TRAIN_DONE
+12-08T17:30:20Z BBH_CKPT_UPLOADED
+12-08T17:30:20Z EVAL_START beat_block_hammer K=1
+12-08T18:38:14Z   beat_block_hammer K=1 s=0: Final batch success rate: 0/13 = 0.0%
+12-08T18:38:14Z   beat_block_hammer K=1 s=1: Final batch success rate: 1/13 = 7.7%
+12-08T18:38:14Z   beat_block_hammer K=1 s=2: Final batch success rate: 0/13 = 0.0%
+12-08T18:38:14Z   beat_block_hammer K=1 s=3: Final batch success rate: 0/13 = 0.0%
+12-08T18:38:14Z RESULT beat_block_hammer K=1 (trailing): 1/52
+12-08T18:38:14Z EVAL_START beat_block_hammer K=2
+12-08T19:46:35Z   beat_block_hammer K=2 s=0: Final batch success rate: 0/13 = 0.0%
+12-08T19:46:35Z   beat_block_hammer K=2 s=1: Final batch success rate: 0/13 = 0.0%
+12-08T19:46:35Z   beat_block_hammer K=2 s=2: Final batch success rate: 0/13 = 0.0%
+12-08T19:46:35Z   beat_block_hammer K=2 s=3: Final batch success rate: 0/13 = 0.0%
+12-08T19:46:35Z RESULT beat_block_hammer K=2 (trailing): 0/52
+12-08T19:46:35Z EVAL_START beat_block_hammer K=4
+12-08T20:47:04Z   beat_block_hammer K=4 s=0: Final batch success rate: 0/13 = 0.0%
+12-08T20:47:04Z   beat_block_hammer K=4 s=1: Final batch success rate: 2/13 = 15.4%
+12-08T20:47:04Z   beat_block_hammer K=4 s=2: Final batch success rate: 2/13 = 15.4%
+12-08T20:47:04Z   beat_block_hammer K=4 s=3: Final batch success rate: 2/13 = 15.4%
+12-08T20:47:04Z RESULT beat_block_hammer K=4 (trailing): 6/52
