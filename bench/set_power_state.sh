@@ -56,9 +56,14 @@ case "$MODEL" in
 esac
 RESTORE_MODE=${RESTORE_MODE:-0}
 EMC=/sys/kernel/debug/bpmp/debug/clk/emc
+# The node nvpmodel itself caps EMC through, and the one October's runs actually used (it is the
+# path bench/emc_precision_grid.sh writes). The bpmp debugfs pair below rejects every write with
+# EINVAL on both of our boards, which is why the EMC sweep looked like an unsettable knob for a
+# day. Value is in Hz. Present on AGX Orin and Orin Nano alike.
+EMCCAP=/sys/kernel/nvpmodel_clk_cap/emc
 FAN_PWM=${FAN_PWM:-160}   # one fixed fan speed for every grid point; auto would vary with mode
-EMC_MHZ=${EMC_MHZ:-}      # test #3: lock the memory clock too. There is no EMC devfreq node on this
-                          # board, so it goes through bpmp debugfs. Unset = leave EMC to the mode.
+EMC_MHZ=${EMC_MHZ:-}      # test #3: cap the memory clock too. There is no EMC devfreq node on this
+                          # board; it goes through nvpmodel_clk_cap. Unset = leave EMC to the mode.
 
 [ "$(id -u)" = 0 ] || { echo "needs root: sudo bash $0 $*" >&2; exit 1; }
 [ -d "$GPU" ] || { echo "no GPU devfreq node at $GPU" >&2; exit 1; }
@@ -169,31 +174,34 @@ cur=$(cat "$GPU/cur_freq")
 [ "$cur" = "$target" ] || echo "WARNING: cur_freq is $cur, wanted $target (thermal or power cap?)" >&2
 
 # 4. Memory clock, only when EMC_MHZ asks for it (test #3).
-# EMC_LOCKED records whether the lock actually took, because it is what decides the tag suffix: a
+# EMC_LOCKED records whether the cap actually took, because it is what decides the tag suffix: a
 # point tagged _emccapNNNN must really have been measured at NNNN MHz, or the row is mislabelled.
 EMC_LOCKED=
 if [ -n "$EMC_MHZ" ]; then
-  if [ -w "$EMC/mrq_rate_locked" ] && [ -w "$EMC/rate" ]; then
-    echo 1 > "$EMC/mrq_rate_locked"
-    echo $((EMC_MHZ * 1000000)) > "$EMC/rate"
-    # Read the rate back. bpmp silently rounds to the nearest supported EMC step, so a request
-    # and a tag are not evidence the memory actually ran there; the read-back is.
-    # Verify against the ceiling, not against bpmp/rate and not against the live clock.
-    got=$(emc_ceiling)
-    if [ "$got" = "$EMC_MHZ" ]; then
+  if [ -w "$EMCCAP" ]; then
+    uncapped=$(awk '{printf "%.0f", $1/1e6}' "$EMCCAP")
+    echo $((EMC_MHZ * 1000000)) > "$EMCCAP"
+    # The kernel SNAPS the request to the nearest valid DVFS point rather than taking it or
+    # refusing it: 665 comes back 666, and 1866/1600/1331/1066/800 all come back 2133. So the
+    # read-back is the only thing that knows what was really set, and EMC_GOT -- not EMC_MHZ --
+    # is what the tag must carry. Measured points on both boards: 204, 666, 2133, 3199.
+    EMC_GOT=$(awk '{printf "%.0f", $1/1e6}' "$EMCCAP")
+    if [ "$EMC_GOT" != "$uncapped" ]; then
       EMC_LOCKED=1
+      [ "$EMC_GOT" != "$EMC_MHZ" ] && \
+        echo "note: asked EMC ${EMC_MHZ}MHz, kernel snapped to ${EMC_GOT}MHz; tagging ${EMC_GOT}" >&2
     else
-      # Hard stop rather than relabel. Tagging the point with the rate we actually got turns an
-      # EMC sweep into a slow duplicate of the uncapped grid -- hours of board time measuring
-      # something already on file. If the cap did not take, nothing downstream is worth having.
-      echo "ERROR: asked EMC for ${EMC_MHZ}MHz; the ceiling is still ${got}MHz, so the cap did" >&2
-      echo "       not take. This write path (bpmp mrq_rate_locked + rate) may never have been" >&2
-      echo "       the one that worked -- October's EMC runs were done by hand, outside the repo." >&2
-      echo "       Run 'sudo bash bench/emc_probe.sh' to find the node this kernel honours." >&2
+      # Still a hard stop, but now only for the case that really is worthless: the cap snapped
+      # all the way back to the uncapped ceiling, so this point would be a slow duplicate of the
+      # uncapped grid. A snap to any OTHER rate is a real, distinct operating point -- relabel it
+      # and keep it.
+      echo "ERROR: asked EMC for ${EMC_MHZ}MHz; it snapped back to the uncapped ceiling" >&2
+      echo "       ${uncapped}MHz, so this point duplicates the uncapped grid. Valid points on" >&2
+      echo "       these boards are 204, 666, 2133, 3199 MHz. Run bench/emc_probe.sh to re-probe." >&2
       exit 1
     fi
   else
-    echo "WARNING: EMC_MHZ=$EMC_MHZ but $EMC is not writable (mount debugfs as root?)" >&2
+    echo "WARNING: EMC_MHZ=$EMC_MHZ but $EMCCAP is not writable (are you root?)" >&2
   fi
 fi
 
@@ -206,6 +214,8 @@ tag="${name}_gpu${mhz}"
 # The EMC cap has to be in the tag. Without it an EMC-capped point collides with the uncapped point
 # at the same mode and clock, and run_grid.sh's SKIP_DONE then skips the whole memory sweep as
 # already measured -- which is exactly what happened on the 2026-11-12 run, silently.
-if [ -n "$EMC_LOCKED" ]; then tag="${tag}_emccap${EMC_MHZ}"; fi
+# EMC_GOT, never EMC_MHZ: the kernel snaps, so the requested rate is not the measured one.
+# October's AGX rows are tagged _emccap665 and are the same physical point as _emccap666 here.
+if [ -n "$EMC_LOCKED" ]; then tag="${tag}_emccap${EMC_GOT}"; fi
 echo "$tag"                          # stdout: the --tag for chunk_bench.py
 echo "state: board=$MODEL  mode=$MODE ($name)  gpu=${mhz}MHz (cap $((cap / 1000000)))  emc=$(emc_live)MHz live / $(emc_ceiling)MHz ceiling  fan_pwm=$(cat "$FAN" 2>/dev/null)" >&2
