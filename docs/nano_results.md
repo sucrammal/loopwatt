@@ -178,6 +178,41 @@ It is a prediction. A TensorRT speedup has no obligation to transfer across boar
 SM count, different memory bandwidth, different kernel selection — and the Nano has 8 GB against
 the AGX's 64, so the engine build itself may not even succeed.
 
+## Where the latency actually is, and why that redirects the next optimisation
+
+From `prefix_only` against `chunk_k1` in the committed grids. No new measurement — this was
+sitting in the data.
+
+| | total | prefix (SmolVLM encoder) | action expert |
+|---|---|---|---|
+| AGX, native | 137.4 ms | 87.2 (63.5%) | 50.2 |
+| AGX, `trt_fp16_expert` | 96.2 ms | **88.5 (92.0%)** | 7.7 |
+| Nano, native | 248.1 ms | 176.2 (71.0%) | 71.9 |
+| Nano, `trt_fp16_expert` | 184.8 ms | **176.2 (95.3%)** | 8.6 |
+
+Two things fall out.
+
+**TensorRT on the action expert has finished its job.** It took the expert from 50.2 to 7.7 ms on
+the AGX and from 71.9 to 8.6 ms on the Nano — 6.5× and 8.4×. The expert is now 5–8% of total
+latency, so every further gain available there is bounded by about 8 ms. The prefix is unchanged
+across dtypes on each board (88.5 vs 87.2, and 176.2 vs 176.2), which is also a clean confirmation
+that the engine only ever touched the expert, as designed.
+
+**What is left is the vision encoder, and its value depends entirely on which board.** On the AGX
+it is worth nothing: d=2 is the shelf floor, so even a free encoder cannot buy accuracy. On the
+Nano it is worth two steps of the staircase — 176 of 185 ms is encoder, so a 2× encoder speedup
+would land near 97 ms and reach d=2, matching the AGX outright, while further expert work cannot
+buy even one step.
+
+The cross-board penalty sits in the same place: **2.02× on the prefix against 1.43× on the
+expert.** The Nano is not uniformly slower, it is specifically worse at the vision encoder, which
+is consistent with a bandwidth limit — and the Nano has been running at 204 MHz EMC live against
+a 3199 MHz ceiling, a knob the sweep never varied.
+
+This is the project's own argument applied to itself: per-inference thinking says optimise the
+expert, because that is where TensorRT showed a 6.5× win. Thinking in steps of the staircase says
+the expert win was already spent, and the encoder is the only thing left that can move `d`.
+
 ## Provenance
 
 | file | what | status |
