@@ -52,6 +52,10 @@ def main():
                     help="pure load generator for bench/rail_split.py: run one config in a loop "
                          "for this long, measure nothing, write nothing")
     ap.add_argument("--load-run", default="chunk_k1", help="which config --load-seconds drives")
+    ap.add_argument("--repeat-minutes", type=float, default=0,
+                    help="thermal drift: keep the built model and repeat the measurement for this "
+                         "long, one row per pass, rep carrying elapsed minutes. Every other "
+                         "latency figure in this project comes from a window under 15 s.")
     a = ap.parse_args()
 
     dev = "cuda"
@@ -115,7 +119,10 @@ def main():
             print(f"load done: {a.load_run} for {a.load_seconds}s", flush=True)
             return
 
-        for name, k, fn in configs:
+        t_start = time.time()
+        sweep_pass = 0
+        while True:
+          for name, k, fn in configs:
             torch.cuda.reset_peak_memory_stats()
             with torch.no_grad():
                 for _ in range(a.warmup):
@@ -133,8 +140,13 @@ def main():
                  "peak_mem_GB": round(torch.cuda.max_memory_allocated() / 1e9, 2), "window_s": round(t1 - t0, 1)}
             for rail, mw in rails(log, t0, t1).items():
                 r[f"busy_{rail}_mW"] = round(mw)
+            if a.repeat_minutes:
+                r["rep"] = round((time.time() - t_start) / 60.0, 2)
             rows.append(r)
             print(r, flush=True)
+          sweep_pass += 1
+          if not a.repeat_minutes or (time.time() - t_start) / 60.0 >= a.repeat_minutes:
+              break
 
     tegra.terminate()
     for rail, mw in rails(log, t_idle0, t_idle1).items():
