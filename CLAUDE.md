@@ -794,6 +794,51 @@ actually couples.
   against a ~14-point resolution floor. That is the optimizer breaking ties inside the noise band,
   not a measured coupling. Quote the paired measurement, not the argmax.
 
+  ### K IS A FLOOR, NOT A DIAL — and that now holds across two policy families (merge 28806ce)
+
+  **The question (Wan, Dec 3):** every K result here came from SmolVLA, a *flow-matching* policy on
+  LIBERO. Flow matching is built to work at few steps, so "K is degenerate" could have been a
+  property of that choice rather than of chunked control. A *diffusion* policy trained with DDPM at
+  100 steps on a different benchmark is the control, and it now exists — `robotwin/`, Shawn's RunPod
+  run, Diffusion Policy on RoboTwin, 52 episodes per cell on **shared scenes**:
+
+  | K | Handover Mic | Beat Block Hammer |
+  |---|---|---|
+  | 1 | 0/52 (0%) | 1/52 (2%) |
+  | 2 | 0/52 (0%) | 0/52 (0%) |
+  | 3 | 22/52 (42%) | not run |
+  | 4 | 16/52 (31%), 21/52 (40%) | 6/52 (12%) |
+  | 10 | 20/52 (38%) | 10/52 (19%) |
+  | 100 (native DDPM) | 20/52 (38%) | 9/52 (17%) |
+
+  **Success is ~0 below K=3 and flat within noise from K=3 to K=100, on both tasks.** So the
+  structure is a **floor**, not a tradeoff:
+
+  | | policy | sampler | benchmark | floor |
+  |---|---|---|---|---|
+  | this repo | SmolVLA | flow matching | LIBERO | **K=1** |
+  | `robotwin/` | Diffusion Policy | DDPM→DDIM | RoboTwin | **K=3** |
+
+  **The floor's LOCATION is sampler-specific; its EXISTENCE is not.** In neither case does spending
+  more integration steps buy success, so there is no accuracy/latency tradeoff for the energy model
+  to exploit. That is the cross-architecture evidence the LIBERO-only result could not supply, and
+  it is the strongest form the "K is degenerate" claim can take.
+
+  **State it at this strength and no stronger.** The SmolVLA "K=10 is worse by 20–34 points" result
+  is an RTC interaction (see below), so the shared, defensible claim is *above its floor, K buys
+  nothing* — not *more steps hurt*.
+
+  **A methodological point worth carrying.** DP pins diffusers 0.11.1, which spaces DDIM steps
+  "leading": K=1 ran a single step at t=0 and K=2 started at t=50, so **the sampler never started
+  from the noise level the model expects.** With `DP_TRAILING=1` every K starts at t=99; K=1 and K=2
+  still fail, so the floor is real and not an artifact. **This is the same failure shape as the
+  phase-conditioned delay retraction — a treatment that did not actually apply.** A K=1 number taken
+  under leading spacing would have measured the bug.
+
+  **What RoboTwin cannot yet contribute.** There is no latency or power per K on the Jetson boards
+  for this policy, so these cells are a success-vs-K curve with **no energy axis**. They support
+  "K is degenerate"; they contribute no joules to `E_succ`.
+
   ### RETRACTED as a policy property: the K harm is an RTC INTERACTION (2026-12-09)
 
   `sim/run_multimodal.sh` → `analysis/multimodal.py`. `libero_10[8]` "put both moka pots on the
@@ -1026,6 +1071,9 @@ bottleneck **B3**.
 
 | claim | runner | data (rows) | grader |
 |---|---|---|---|
+| **the 10-point delay curve** d=2..14, n=50, shared states | `sim/run_hw_sweep.sh`, `sim/run_boundary_sweep.sh` | `sim/results/hw_sweep.csv` (200), `hw_sweep_d67.csv` (100), `boundary_sweep.csv` (200) | `analysis/e_succ_frontier.py` |
+| hardware state → delay step → energy per success | `sim/hw_table.py` | `results/smolvla_hw_table.csv` (48), `results/hw_energy_join.csv` (11) | `analysis/hw_energy_join.py`, `analysis/staleness_join.py` |
+| **K is a floor, not a dial** — DP on RoboTwin, 2 tasks, 52 eps/cell | `robotwin/runpod/scripts/bbh_k10_native.sh` | `robotwin/runpod/results/status_*.txt`; per-episode logs on HF | table in `robotwin/README.md` |
 | **T_a=20 is the headline, −38% `E_succ`** | `sim/run_staleness_split.sh` | `staleness_split.csv` (450, seed 5000) + `ta_harden.csv` (50, seed 9500) + `phase_horizon.csv` | **`analysis/ta_harden.py`** ← start here |
 | the ramp-vs-lag split (d and T_a are not interchangeable) | `sim/run_staleness_split.sh` | `staleness_split.csv` (450) | `analysis/staleness_split.py` |
 | T_a sweep, does the horizon move the power optimum | `sim/run_chunk_sweep.sh` | `chunk_sweep.csv` (200, seed 4000) | `analysis/chunk_sweep.py` |
