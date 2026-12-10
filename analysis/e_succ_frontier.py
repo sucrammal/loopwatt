@@ -76,15 +76,31 @@ from slack_value import T_CHUNK_MS, cells
 #
 # THE RULE THIS COST US: a success-vs-delay curve may only be built from cells that share a seed,
 # a horizon, a schedule and their initial states. Pooling across files is how both wrong numbers
-# were produced. We do NOT currently have such a curve spanning more than two adjacent delays, so
-# anything below is a two-point anchor and not a curve.
-SUCCESS_SRC = ("libero_spatial[0] K=1 dense, PAIRED same-seed cells only; "
-               "d=2/d=4 from h1_confirm.csv T_a=10 seed 13000, d=0 from d0_pair.csv T_a=20 seed 11000")
-SUCCESS_RATE = {2: .72, 4: .76}          # the only paired, same-config, same-seed pair we have
-SUCCESS_NOBS = {2: 50, 4: 50}
-SUCCESS_PAIRED_OTHER = {0: .84, 2: .76}  # T_a=20, seed 11000 -- a DIFFERENT horizon, do not merge
-SUCCESS_LEGACY = {2: .76, 3: .74, 4: .74, 5: .62, 8: .52, 10: .44, 12: .22, 14: .04}  # unverifiable
-SUCCESS_POOLED_RETRACTED = {0: .78, 2: .80, 4: .65, 5: .55, 7: .46, 8: .55, 9: .52, 20: .00}
+# were produced.
+#
+# UN-RETRACTED 2026-12-09, and this one is my error in the other direction. I marked the 10-point
+# curve below "unverifiable -- reproduces from no CSV" after searching every CSV on `main`. It was
+# never on main: it is 500 episodes on the unmerged `mikul/robotwin` branch, merged in 28806ce.
+# Three files, one task, one config, and **the same 50 initial states in every cell**:
+#     sim/results/hw_sweep.csv        d=2,3,4,5    (200 rows)
+#     sim/results/hw_sweep_d67.csv    d=6,7        (100 rows)
+#     sim/results/boundary_sweep.csv  d=8,10,12,14 (200 rows)
+# Every value matches the retracted table exactly. So this IS the properly paired success-vs-delay
+# curve the comment above said we did not have -- 10 points, n=50 each, shared states throughout.
+# The lesson is the mirror image of the first one: an audit scoped to one branch cannot conclude
+# that data does not exist, only that it is not where it looked.
+SUCCESS_SRC = ("libero_spatial[0] K=1 T_a=10 rtc=guided ZEROS, 50 shared initial states per cell; "
+               "hw_sweep.csv (d=2-5) + hw_sweep_d67.csv (d=6,7) + boundary_sweep.csv (d=8-14), "
+               "merged from mikul/robotwin in 28806ce")
+SUCCESS_RATE = {2: .76, 3: .74, 4: .74, 5: .62, 6: .60, 7: .54, 8: .52, 10: .44, 12: .22, 14: .04}
+SUCCESS_NOBS = {d: 50 for d in SUCCESS_RATE}
+
+# The T_a=20 cells, kept separate: a DIFFERENT horizon, never merge into the curve above.
+SUCCESS_PAIRED_TA20 = {0: .85, 2: .83}   # d0_pair.csv + d0_seed2.csv pooled, n=100 each
+# h1_confirm.csv, T_a=10 seed 13000: d=2 72%, d=4 76%, 4-2, p=0.6875. An independent 50 states at
+# two of the curve's points; both land inside the curve's Wilson intervals, which is a replication.
+SUCCESS_PAIRED_OTHER = {2: .72, 4: .76}
+SUCCESS_POOLED_RETRACTED = {0: .78, 2: .80, 4: .65, 5: .55, 7: .46, 8: .55, 9: .52, 20: .00}  # artifact
 
 # Back-compat for callers that still want counts out of 50.
 SUCCESS_N = 50

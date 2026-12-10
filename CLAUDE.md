@@ -670,11 +670,28 @@ actually couples.
   | 4 | 45/50 (90%) | |
   | 8 | 40/50 (80%) | **d=4→8 slope +2.5 pts/tick** (8–3, p=0.2266) |
 
-  **+2.5 pts/tick — identical to `libero_spatial[0]`'s 2.5 at a quarter of the episode length, and
-  nowhere near the pushing task's 11.5.** So **episode length is not the driver** and H5 survives:
-  delay tolerance tracks how continuously the task couples action error into object state. A
-  grasped object is rigidly attached and forgiving; a pushed one is coupled only through contact
-  and is not.
+  **+2.5 pts/tick at ~360 steps, against `libero_spatial[0]`'s 5.5 at ~80 steps.** The confound
+  predicted the opposite: if accumulated staleness over a longer episode drove the slope, the
+  4x-longer task should be STEEPER. It is **flatter**, and both are far from the pushing task's
+  11.5. So **episode length is not the driver** — the length confound is refuted in the direction
+  that matters — and H5 survives: delay tolerance tracks how continuously the task couples action
+  error into object state. A grasped object is rigidly attached and forgiving; a pushed one is
+  coupled only through contact and is not.
+
+  **The spread, restated on the merged data (2026-12-09, merge 28806ce).** `libero_spatial[0]`'s
+  slope is **5.5 pts/tick at n=50** from the 10-point curve, not the 2.5 at n=20 this section
+  previously used — see the H1 correction below for why that curve was briefly mis-retracted. The
+  ordering that carries H5 is unchanged and the gap narrows honestly:
+
+  | task | coupling | slope (pts/tick) | n |
+  |---|---|---|---|
+  | `libero_object[0]` | easy grasp | 1.5 | 50 |
+  | `libero_10[3]` | grasped, ~360 steps | 2.5 | 50 |
+  | `libero_spatial[0]` | hard grasp | **5.5** | 50 |
+  | `libero_goal[5]` | **no grasp, pushing** | **11.5** | 50 |
+
+  Pushing is **6.0 steeper** than the steepest grasping task, not the 9.0 claimed earlier. Still
+  the largest gap in the table and still resolved at p=0.0000, but quote 6.0.
 
   **Caveat to carry: the curve is non-monotone.** d=4 (90%) reads *above* d=2 (78%). Both n=50 with
   overlapping intervals, so it is consistent with noise, but it means the slope estimate rests on
@@ -735,7 +752,7 @@ actually couples.
 
   | claim | basis | status |
   |---|---|---|
-  | +0.4% | hardcoded success curve in `e_succ_frontier.py` | **reproduces from no CSV** |
+  | +0.4% | the 10-point curve, n=50, shared states — **REAL, found on `mikul/robotwin`** | defensible |
   | +48.9% | success pooled ACROSS FILES (80% at d=2 from n=20 here, 65% at d=4 from n=170 there) | **artifact, retracted** |
   | **+0.0%** | `sim/run_h1_confirm.sh`: both arms n=50, ONE seed, SHARED initial states, paired | **the defensible number** |
 
@@ -747,9 +764,35 @@ actually couples.
 
   **THE RULE THIS COST, now enforced in `e_succ_frontier.py`: a success-vs-delay curve may only be
   built from cells sharing a seed, a horizon, a schedule and their initial states.** Pooling across
-  files manufactures a gradient. We do not currently have such a curve spanning more than two
-  adjacent delays, so `SUCCESS_RATE` is a labelled two-point anchor and both wrong curves are kept
-  beside it as `SUCCESS_LEGACY` and `SUCCESS_POOLED_RETRACTED` so neither gets reintroduced.
+  files manufactures a gradient, and `SUCCESS_POOLED_RETRACTED` is kept beside the real curve so
+  the artifact cannot be reintroduced.
+
+  **CORRECTION 2026-12-09 (merge 28806ce), and this one is my error in the OTHER direction.** I
+  marked the +0.4% "reproduces from no CSV" after auditing every file on `main`. It was never on
+  `main`: it is **500 episodes on the unmerged `mikul/robotwin` branch** —
+  `hw_sweep.csv` (d=2,3,4,5), `hw_sweep_d67.csv` (d=6,7), `boundary_sweep.csv` (d=8,10,12,14),
+  one task, one config, **the same 50 initial states in every cell**, and every value matches the
+  table I retracted exactly:
+
+  | d | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 10 | 12 | 14 |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | success | 76% | 74% | 74% | 62% | 60% | 54% | 52% | 44% | 22% | 4% |
+
+  **So this project DOES have a properly paired 10-point success-vs-delay curve** — the thing the
+  retraction note said it lacked, and the thing ActTune reports none of. `h1_confirm.csv` (72%/76%
+  at d=2/d=4, independent 50 states) lands inside its Wilson intervals, which makes it a
+  replication rather than a conflict.
+
+  **The lesson is the mirror image of the first one: an audit scoped to one branch cannot conclude
+  that data does not exist, only that it is not where it looked.** Both of my H1 numbers were
+  wrong about provenance in opposite directions, and the verdict survives both corrections —
+  +0.4% and +0.0% are the same answer, which is *negligible*.
+
+  **One line in `e_succ_frontier.py` now reads as H1 support and should not.** With the real curve
+  restored it reports four distinct winning states across K. But those states differ in `E_succ`
+  by 7% (355→380 J) and trade between d=2 and d=4, whose success differs by **2 points at n=50**
+  against a ~14-point resolution floor. That is the optimizer breaking ties inside the noise band,
+  not a measured coupling. Quote the paired measurement, not the argmax.
 
   ### RETRACTED as a policy property: the K harm is an RTC INTERACTION (2026-12-09)
 
