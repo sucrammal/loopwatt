@@ -52,15 +52,23 @@ def cells(dtype):
 
 
 def steady():
-    """tag -> (busy_W, idle_W) from the steady-state rail sweep, if it has run."""
+    """tag -> (busy_W, idle_W, sd_W) from the steady-state rail sweep, if it has run.
+
+    sd matters here in a way it does not on the AGX. The load is real SmolVLA inference, which
+    has its own duty cycle inside the sampling window, so the busy mean carries a standard
+    deviation around 1 W against a busy-minus-idle delta of 4-6 W. The AGX replicate floor is
+    0.024 W. Any removable-energy figure from this board inherits that spread and must quote it.
+    """
     out = {}
     if not STEADY.exists():
         return out
     for r in csv.DictReader(open(STEADY)):
         if r.get("rail") != "VDD_IN":
             continue
-        out.setdefault(r["tag"], {})[r["phase"]] = float(r["mean_mw"]) / 1000.0
-    return {k: (v["busy"], v["idle"]) for k, v in out.items() if {"busy", "idle"} <= set(v)}
+        out.setdefault(r["tag"], {})[r["phase"]] = (float(r["mean_mw"]) / 1000.0,
+                                                    float(r["sd_mw"]) / 1000.0)
+    return {k: (v["busy"][0], v["idle"][0], max(v["busy"][1], v["idle"][1]))
+            for k, v in out.items() if {"busy", "idle"} <= set(v)}
 
 
 def e_succ(L_ms, P_busy, P_idle):
@@ -100,13 +108,15 @@ def main():
             flags = []
             if spread > SCATTER_FLOOR_MS:
                 flags.append(f"SCATTER {spread:.0f}ms -- do not quote")
+            sd_w = None
             if tag in sd:
-                P_busy, P_idle = sd[tag]
+                P_busy, P_idle, sd_w = sd[tag]
             else:
                 P_busy = st.median(c["busy"])
                 P_idle = st.median(c["idle"]) if c["idle"] else float("nan")
                 flags.append("short-window power")
             r = e_succ(L, P_busy, P_idle)
+            r['sd_w'], r['L_ms'] = sd_w, L
             if r["d"] not in MEASURED_D:
                 flags.append(f"d={r['d']} INTERPOLATED, never ran in sim")
             print(f"  {tag:26s} {len(c['reps']):>4d} {L:8.1f} {spread:7.1f} {r['d']:3d} "
@@ -119,6 +129,13 @@ def main():
             print(f"    L {r['d']*50:.0f} ms bucket, duty {100*r['duty']:.1f}%, "
                   f"e_chunk {r['e_chunk']:.3f} J, removable {r['removable']:.3f} J "
                   f"({r['removable_pct']:.1f}% of SoC energy)")
+            if r.get("sd_w"):
+                # removable = (P_busy - P_idle) * L, so the rail sd propagates straight into it
+                err = r["sd_w"] * 2 ** 0.5 * (r["L_ms"] / 1000.0)
+                lo = 100.0 * (r["removable"] - err) / r["e_chunk"]
+                hi = 100.0 * (r["removable"] + err) / r["e_chunk"]
+                print(f"    rail sd {r['sd_w']:.2f} W -> removable is {lo:.0f}-{hi:.0f}% of SoC "
+                      f"energy, NOT {r['removable_pct']:.1f}% to one decimal")
             print(f"    E_succ {r['E']:.0f} J = SoC {r['soc']:.1f} + arm {r['arm']:.1f}, over p={r['p']:.2f}")
             print(f"    arm share {100*r['arm']/(r['soc']+r['arm']):.1f}% (MODELLED)")
         else:

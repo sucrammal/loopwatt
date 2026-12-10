@@ -41,7 +41,9 @@ restore() {
 }
 trap restore EXIT INT TERM HUP
 
-busy=$(pgrep -f 'bench/(run_grid|run_rail_grid|chunk_bench|run_overnight)|lw_vla_sweep' | grep -v "^$$\$" | head -1)
+# Deliberately does NOT match run_rail_grid_nano: this script's own sudo parent carries that
+# name on its command line, so including it makes the guard fire on itself every time.
+busy=$(pgrep -f 'lw_vla_sweep_nano.sh|bench/chunk_bench.py|bench/run_grid.sh|bench/run_overnight.sh' | head -1)
 [ -n "$busy" ] && { echo "another board measurement is running (pid $busy); not starting" >&2; exit 1; }
 
 # The states that can compete for the E_succ optimum: fastest, two middles, slowest.
