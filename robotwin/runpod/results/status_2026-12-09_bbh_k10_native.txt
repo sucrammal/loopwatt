@@ -1,0 +1,23 @@
+12-09T22:25:31Z QUEUE_START
+12-09T22:25:31Z SETUP_START
+12-09T22:26:35Z SETUP rt_env_ok
+12-09T22:35:41Z SETUP curobo_assets_ok
+12-09T22:35:45Z SETUP render_ok
+12-09T22:35:55Z SETUP dp_env_ok
+12-09T22:35:55Z WAITING_FOR_HF_LOGIN
+12-09T22:35:56Z HF_LOGIN_OK
+12-09T22:36:15Z SETUP_DONE
+12-09T22:36:15Z EVAL_START beat_block_hammer K=10
+12-09T23:31:03Z   beat_block_hammer K=10 s=0: Final batch success rate: 1/13 = 7.7%
+12-09T23:31:03Z   beat_block_hammer K=10 s=1: Final batch success rate: 4/13 = 30.8%
+12-09T23:31:03Z   beat_block_hammer K=10 s=2: Final batch success rate: 2/13 = 15.4%
+12-09T23:31:03Z   beat_block_hammer K=10 s=3: Final batch success rate: 3/13 = 23.1%
+12-09T23:31:03Z RESULT beat_block_hammer K=10: 10/52
+12-09T23:31:03Z EVAL_START beat_block_hammer K=native
+12-10T00:40:57Z   beat_block_hammer K=native s=0: Final batch success rate: 2/13 = 15.4%
+12-10T00:40:57Z   beat_block_hammer K=native s=1: Final batch success rate: 3/13 = 23.1%
+12-10T00:40:57Z   beat_block_hammer K=native s=2: Final batch success rate: 1/13 = 7.7%
+12-10T00:40:57Z   beat_block_hammer K=native s=3: Final batch success rate: 3/13 = 23.1%
+12-10T00:40:57Z RESULT beat_block_hammer K=native: 9/52
+12-10T00:40:59Z LOGS_UPLOADED
+12-10T00:40:59Z FINISH done; terminating pod in 30 min

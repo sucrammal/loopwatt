@@ -1,0 +1,77 @@
+diff --git a/policy/DP/diffusion_policy/config/robot_dp.yaml b/policy/DP/diffusion_policy/config/robot_dp.yaml
+index 45267b99..101f2f49 100644
+--- a/policy/DP/diffusion_policy/config/robot_dp.yaml
++++ b/policy/DP/diffusion_policy/config/robot_dp.yaml
+@@ -111,7 +111,7 @@ training:
+   # training loop control
+   # in epochs
+   rollout_every: 50
+-  checkpoint_every: 600
++  checkpoint_every: 150
+   val_every: 1
+   sample_every: 5
+   # steps per epoch
+diff --git a/policy/DP/diffusion_policy/config/task/default_task.yaml b/policy/DP/diffusion_policy/config/task/default_task.yaml
+index 50e0c654..009b85e8 100644
+--- a/policy/DP/diffusion_policy/config/task/default_task.yaml
++++ b/policy/DP/diffusion_policy/config/task/default_task.yaml
+@@ -16,9 +16,9 @@ shape_meta: &shape_meta
+     # right_cam:
+     #   shape: *image_shape
+     #   type: rgb
+-    # agent_pos:
+-    #   shape: null
+-    #   type: low_dim
++    agent_pos:
++      shape: null
++      type: low_dim
+   action:
+     shape: null
+
+diff --git a/policy/DP/diffusion_policy/policy/diffusion_unet_image_policy.py b/policy/DP/diffusion_policy/policy/diffusion_unet_image_policy.py
+index c93c302f..6af604f1 100644
+--- a/policy/DP/diffusion_policy/policy/diffusion_unet_image_policy.py
++++ b/policy/DP/diffusion_policy/policy/diffusion_unet_image_policy.py
+@@ -1,3 +1,4 @@
++import os
+ from typing import Dict
+ import torch
+ import torch.nn as nn
+@@ -96,6 +97,13 @@ class DiffusionUnetImagePolicy(BaseImagePolicy):
+     ):
+         model = self.model
+         scheduler = self.noise_scheduler
++        # LoopWatt K sweep: DP_K=<steps> swaps in a DDIM sampler (same trained weights)
++        _k = os.environ.get("DP_K")
++        if _k:
++            from diffusers.schedulers.scheduling_ddim import DDIMScheduler
++            scheduler = DDIMScheduler.from_config(self.noise_scheduler.config)
++            self.num_inference_steps = int(_k)
++            kwargs.pop("generator", None)
+
+         trajectory = torch.randn(
+             size=condition_data.shape,
+@@ -106,6 +114,10 @@ class DiffusionUnetImagePolicy(BaseImagePolicy):
+
+         # set step values
+         scheduler.set_timesteps(self.num_inference_steps)
++        if _k and os.environ.get("DP_TRAILING"):
++            import numpy as _np
++            _T = scheduler.config.num_train_timesteps; _K = int(_k)
++            scheduler.timesteps = torch.from_numpy((_np.round(_np.arange(_T, 0, -_T / _K)) - 1).astype(_np.int64))
+
+         for t in scheduler.timesteps:
+             # 1. apply conditioning
+diff --git a/policy/DP/train.sh b/policy/DP/train.sh
+index f2c227b5..247a265f 100644
+--- a/policy/DP/train.sh
++++ b/policy/DP/train.sh
+@@ -29,7 +29,7 @@ if [ $DEBUG = True ]; then
+     echo -e "\033[33mDebug mode!\033[0m"
+     echo -e "\033[33mDebug mode!\033[0m"
+ else
+-    wandb_mode=online
++    wandb_mode=offline
+     echo -e "\033[33mTrain mode\033[0m"
+ fi
+
