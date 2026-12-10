@@ -1,0 +1,19 @@
+board,scenario,space,tag,k,ta,L_med,metric,watts,runner_up,margin_w,n_winning_states,n_feasible
+agx_orin,"deadline @30Hz (old: measured, no stalls)",all,MODE_15W_gpu306,4,32,129.63,P_duty30,7.3109,MODE_15W_gpu408,0.0441,4,281
+agx_orin,"deadline @30Hz (old: measured, no stalls)",live,MODE_50W_gpu306,4,32,72.58,P_duty30,7.9972,MODE_50W_gpu408,0.0113,4,232
+agx_orin,roof 333ms @30Hz (d<=10 steps),all,MODE_15W_gpu306,4,32,129.63,P_eff30_meas,7.3109,MODE_15W_gpu408,0.0441,4,270
+agx_orin,roof 333ms @30Hz (d<=10 steps),live,MODE_50W_gpu306,4,32,72.58,P_eff30_meas,7.9972,MODE_50W_gpu408,0.0113,4,225
+agx_orin,roof 500ms @30Hz (d<=15 steps),all,MODE_15W_gpu306,4,32,129.63,P_eff30_meas,7.3109,MODE_15W_gpu408,0.0441,4,288
+agx_orin,roof 500ms @30Hz (d<=15 steps),live,MODE_50W_gpu306,4,32,72.58,P_eff30_meas,7.9972,MODE_50W_gpu408,0.0113,4,237
+agx_orin,deadline @20Hz (model),all,MODE_15W_gpu306,4,32,129.63,P_eff20,7.0553,MODE_15W_gpu408,0.0545,3,293
+agx_orin,deadline @20Hz (model),live,MODE_50W_gpu306,4,32,72.58,P_eff20,7.7028,MODE_50W_gpu510,0.2043,3,237
+agx_orin,"roof 500ms @20Hz (d<=10 steps, model)",all,MODE_15W_gpu306,4,32,129.63,P_eff20,7.0553,MODE_15W_gpu408,0.0545,3,288
+agx_orin,"roof 500ms @20Hz (d<=10 steps, model)",live,MODE_50W_gpu306,4,32,72.58,P_eff20,7.7028,MODE_50W_gpu510,0.2043,3,237
+agx_orin,roof 333ms @20Hz (model),all,MODE_15W_gpu306,4,32,129.63,P_eff20,7.0553,MODE_15W_gpu408,0.0545,3,270
+agx_orin,roof 333ms @20Hz (model),live,MODE_50W_gpu306,4,32,72.58,P_eff20,7.7028,MODE_50W_gpu510,0.2043,3,225
+orin_nano,"deadline @30Hz (old: measured, no stalls)",all,MAXN_SUPER_gpu306,4,32,90.28,P_duty30,5.1186,MAXN_SUPER_gpu408,0.0679,4,91
+orin_nano,roof 333ms @30Hz (d<=10 steps),all,MAXN_SUPER_gpu306,4,32,90.28,P_eff30_meas,5.1186,MAXN_SUPER_gpu408,0.0679,4,90
+orin_nano,roof 500ms @30Hz (d<=15 steps),all,MAXN_SUPER_gpu306,4,32,90.28,P_eff30_meas,5.1186,MAXN_SUPER_gpu408,0.0679,4,93
+orin_nano,deadline @20Hz (model),all,MAXN_SUPER_gpu306,4,32,90.28,P_eff20,5.0478,MAXN_SUPER_gpu408,0.0582,4,95
+orin_nano,"roof 500ms @20Hz (d<=10 steps, model)",all,MAXN_SUPER_gpu306,4,32,90.28,P_eff20,5.0478,MAXN_SUPER_gpu408,0.0582,4,93
+orin_nano,roof 333ms @20Hz (model),all,MAXN_SUPER_gpu306,4,32,90.28,P_eff20,5.0478,MAXN_SUPER_gpu408,0.0582,4,90
