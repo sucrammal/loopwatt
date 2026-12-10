@@ -151,7 +151,13 @@ def main():
             .apply(lambda v: sorted(int(x) for x in v)))
     print("\nsim cells these states need (engine, K -> distinct d under the roof):")
     print(need.to_string())
-    out = a.out or (ROOT / f"results/{a.policy}_hw_table.csv")
+    # The filename has to carry the board, not just the policy. It used to carry only the policy,
+    # so `--board orin_nano` silently overwrote the AGX table with 16 Nano rows -- the AGX is the
+    # canonical table every headline number is read from, and nothing warned. Matches the input
+    # convention (results/smolvla_feasibility_nano.csv), and keeps the AGX path unchanged so
+    # downstream readers of results/smolvla_hw_table.csv do not move.
+    suffix = {"agx_orin": "", "orin_nano": "_nano"}[a.board]
+    out = a.out or (ROOT / f"results/{a.policy}_hw_table{suffix}.csv")
     t.round(4).to_csv(out, index=False)
     print(f"\nwrote {out}")
 
