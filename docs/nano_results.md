@@ -315,6 +315,55 @@ The tag matches the one the measurements carry, the ceiling reads back at 2133, 
 returns the board to MAXN with EMC unlocked. **The state the paper's central claim rests on can
 now be re-created from the repository.**
 
+### And now that it can be set: the EMC knob does not pay
+
+With the write path fixed, the sweep that could not run before ran. Four rates, TensorRT, at
+`MAXN_SUPER_gpu1020`, n=1 per cell:
+
+| EMC MHz | L ms | d | P_busy W | E per call J | vs uncapped |
+|---|---|---|---|---|---|
+| 3199 (uncapped) | 182.9 | 4 | 14.88 | 2.721 | — |
+| 2133 | 182.5 | 4 | 14.05 | 2.564 | −5.8% |
+| 666 | 278.9 | **6** | 11.16 | 3.114 | **+14.4%** |
+| 204 | 719.2 | **15** | 8.21 | 5.904 | **+116.9%** |
+
+**The knob is real and it is large — in the wrong direction.** Dropping to 666 MHz cuts busy
+power by a quarter (3.72 W, **8.96× the 0.42 W median rail sd**, so comfortably a level) and
+still *costs* 14.4% more energy per call, because latency rises 52% and the chip stays on for
+all of it. It also pushes `d` from 4 to 6, which the pre-stated G-b gate in
+`bench/emc_precision_grid.sh` disqualifies outright: one step from d=4 lifts the arm-only
+`E_succ` floor above the reference, so no power saving on this board buys back a step.
+
+**The only cap that holds `d` saves nothing we can measure.** 2133 MHz is latency-neutral
+(182.5 vs 182.9 ms) and reads 0.83 W lower — but that is **exactly 2.00× the rail sd at n=1**,
+so "−5.8%" is not a quotable point estimate. It is also unsurprising: tegrastats shows this
+workload's own peak EMC is already 2133 MHz at 23% utilisation, so capping *at* its peak should
+do little by construction.
+
+### The cross-board reproduction
+
+The same cap, on two different SoCs, with two different rail definitions:
+
+| | uncapped | at ~666 MHz | cost |
+|---|---|---|---|
+| AGX Orin, `emccap665` | 96.2 ms | 146.0 ms | **+51.8%** |
+| Orin Nano, `emc666` | 182.9 ms | 278.9 ms | **+52.5%** |
+
+**0.7 percentage points apart.** Latency is the quantity that transfers between boards, and this
+is the cleanest cross-board agreement in the project. It confirms the prefix really is
+memory-bandwidth-sensitive — a 3.2× bandwidth cut buys a ~52% slowdown on both.
+
+That sensitivity is exactly what makes the knob useless. **This is a third independent knob
+landing on Charge 3.** The GPU clock saves 17.2% of chip energy the task never sees (+0.4%
+`E_succ`); sparsity and quantization do not accelerate on this hardware; and memory DVFS either
+does nothing measurable or costs more than it saves. On an edge SoC running a VLA, there is
+very little energy to win by tuning the chip, and we have now shown it three ways.
+
+One caveat on scope: this sweeps EMC at a single dtype. `bench/emc_precision_grid.sh` was
+written to test whether the *best* EMC rate moves with precision (its gate G-a), which is the
+sharper question about ActTune's fixed memory clock. That experiment is still unrun.
+
+
 The fallback is therefore not needed, but it was computed and is worth recording: re-anchoring
 to the uncapped `MAXN_gpu1300` would have cost +2.5 ms and +1.55% `E_succ` (355.0 → 360.5 J,
 removable 30.2% → 28.9%) with **d and success unchanged at 2 and 76%**. No argument in the

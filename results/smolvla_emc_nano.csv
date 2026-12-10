@@ -1,3 +1,11 @@
 tag,board,rep,run,cams,k,dtype,params_M,lat_med_ms,lat_p90_ms,peak_mem_GB,window_s,busy_VDD_IN_mW,busy_VDD_CPU_GPU_CV_mW,busy_VDD_SOC_mW,idle_VDD_IN_mW,idle_VDD_CPU_GPU_CV_mW,idle_VDD_SOC_mW
-MAXN_SUPER_gpu1020_emccap3199,orin_nano,1,prefix_only,2,0,native,450.0,174.0,174.6,0.97,2.6,14467,7849,2432,5910,1556,1472
-MAXN_SUPER_gpu1020_emccap3199,orin_nano,1,chunk_k1,2,1,native,450.0,249.0,249.3,0.97,3.7,12484,6525,2034,5910,1556,1472
+MAXN_SUPER_gpu1020_emc3199,orin_nano,1,prefix_only,2,0,trt_fp16_expert,450.0,175.6,177.2,0.97,3.5,14258,7769,2327,5803,1531,1435
+MAXN_SUPER_gpu1020_emc3199,orin_nano,1,chunk_k1,2,1,trt_fp16_expert,450.0,182.9,183.7,0.97,3.7,14879,7719,2862,5803,1531,1435
+MAXN_SUPER_gpu1020_emc2133,orin_nano,1,prefix_only,2,0,trt_fp16_expert,450.0,173.2,174.2,0.97,3.5,14137,7866,2154,5869,1576,1439
+MAXN_SUPER_gpu1020_emc2133,orin_nano,1,chunk_k1,2,1,trt_fp16_expert,450.0,183.3,184.8,0.97,3.7,14041,7710,2173,5869,1576,1439
+MAXN_SUPER_gpu1020_emc2133,orin_nano,1,prefix_only,2,0,trt_fp16_expert,450.0,173.2,174.7,0.97,3.5,14114,7818,2154,6179,1796,1464
+MAXN_SUPER_gpu1020_emc2133,orin_nano,1,chunk_k1,2,1,trt_fp16_expert,450.0,181.7,182.5,0.97,3.6,14061,7730,2178,6179,1796,1464
+MAXN_SUPER_gpu1020_emc204,orin_nano,1,prefix_only,2,0,trt_fp16_expert,450.0,649.3,650.5,0.97,13.0,8276,3622,1349,5351,1559,1121
+MAXN_SUPER_gpu1020_emc204,orin_nano,1,chunk_k1,2,1,trt_fp16_expert,450.0,719.2,726.5,0.97,14.5,8209,3572,1349,5351,1559,1121
+MAXN_SUPER_gpu1020_emc666,orin_nano,1,prefix_only,2,0,trt_fp16_expert,450.0,258.7,259.4,0.97,5.2,11316,5926,1646,5369,1511,1155
+MAXN_SUPER_gpu1020_emc666,orin_nano,1,chunk_k1,2,1,trt_fp16_expert,450.0,278.9,279.7,0.97,5.6,11165,5784,1652,5369,1511,1155
