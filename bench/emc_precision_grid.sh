@@ -104,7 +104,7 @@ cell() {   # cell <tag> <note> <dtype> <n_images>
 
 echo "####################  E2: precision x memory clock  ####################"
 echo "gates: G-a optimum moves with precision | G-b d unchanged | G-c drift < 300 mW"
-echo "grid: dtype {float32,float16} x emc {3199,2133,1066} x gpu {1300,408}, uncapped bracketed"
+echo "grid: dtype {float32,float16} x emc {3199,2133,665} x gpu {1300,408}, uncapped bracketed"
 echo
 
 for CLK in max 408; do
@@ -113,12 +113,25 @@ for CLK in max 408; do
   for DT in float32 float16; do
     echo "---- $TAG  dtype=$DT ----"
     # Bracketed: uncapped, each cap, uncapped again. G-c compares the two uncapped cells.
-    for MHZ in 3199 2133 1066 3199; do
+    # 665, NOT 1066. The kernel snaps a request UP to the nearest valid DVFS point, and the only
+    # points on this board are 204, 666, 2133 and 3199. The 2026-12-02 run asked for 1066 and got
+    # 2133: its four emc1066 cells sit 8-136 mW from their emc2133 twins, all under the 250 mW
+    # floor, so a third of that grid was a relabelled duplicate. 665 is the request that lands on
+    # the 666 MHz point; 666 itself overshoots back to 2133.
+    for MHZ in 3199 2133 665 3199; do
       echo "$((MHZ * 1000000))" > "$CAP"
       sleep 3
       readback=$(awk '{printf "%.0f", $1/1e6}' "$CAP")
-      [ "$readback" = "$MHZ" ] || echo "  WARNING: cap readback $readback != asked $MHZ" >&2
-      cell "${TAG}_${DT}_emc${MHZ}" "E2 precision x emc, dtype=$DT cap=${MHZ}" "$DT" 2
+      # Tag from the READ-BACK, never the request, and stop rather than relabel if the cap snapped
+      # all the way to the uncapped ceiling -- that cell would duplicate the uncapped bracket.
+      if [ "$readback" != "$MHZ" ]; then
+        echo "  note: asked ${MHZ} MHz, kernel snapped to ${readback} MHz; tagging ${readback}" >&2
+        if [ "$readback" = "$(awk '{printf "%.0f", $1/1e6}' <<< "$ORIG_CAP")" ]; then
+          echo "  ERROR: snapped to the uncapped ceiling; this cell would duplicate the bracket" >&2
+          continue
+        fi
+      fi
+      cell "${TAG}_${DT}_emc${readback}" "E2 precision x emc, dtype=$DT cap=${readback}" "$DT" 2
     done
     echo "$ORIG_CAP" > "$CAP"
   done
