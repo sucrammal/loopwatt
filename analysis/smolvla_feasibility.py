@@ -46,6 +46,12 @@ def main():
     ap.add_argument("--warmup", type=int, default=5)
     ap.add_argument("--engine-dir", default="", help="TensorRT expert engine dir (runtime/trt_smolvla.py); chunk runs use it")
     ap.add_argument("--tag", default="", help="power state label, e.g. MAXN_gpu1300")
+    ap.add_argument("--board", default="agx_orin", help="board the row was measured on")
+    ap.add_argument("--rep", type=int, default=0, help="replicate index; the AGX grid has none")
+    ap.add_argument("--load-seconds", type=float, default=0,
+                    help="pure load generator for bench/rail_split.py: run one config in a loop "
+                         "for this long, measure nothing, write nothing")
+    ap.add_argument("--load-run", default="chunk_k1", help="which config --load-seconds drives")
     a = ap.parse_args()
 
     dev = "cuda"
@@ -63,10 +69,12 @@ def main():
     n_params = sum(p.numel() for p in model.parameters()) / 1e6
     H, W = cfg.resize_imgs_with_padding
 
-    log = tempfile.NamedTemporaryFile(prefix="tegra_", suffix=".log", delete=False).name
-    tegra = subprocess.Popen(["tegrastats", "--interval", "100", "--logfile", log])
-    time.sleep(2)
-    t_idle0 = time.time(); time.sleep(5); t_idle1 = time.time()
+    log, tegra, t_idle0, t_idle1 = None, None, 0.0, 0.0
+    if not a.load_seconds:
+        log = tempfile.NamedTemporaryFile(prefix="tegra_", suffix=".log", delete=False).name
+        tegra = subprocess.Popen(["tegrastats", "--interval", "100", "--logfile", log])
+        time.sleep(2)
+        t_idle0 = time.time(); time.sleep(5); t_idle1 = time.time()
 
     rows = []
     for ncam in [int(x) for x in a.cams.split(",")]:
@@ -95,6 +103,18 @@ def main():
                     model.sample_actions(imgs, masks, tok, tmask, state, noise=noise)
             configs.append((f"chunk_k{k}", k, full))
 
+        if a.load_seconds:
+            # Hold the board under a steady, representative load while rail_split.py samples it.
+            # Measuring here too would mean two tegrastats processes fighting over the same device.
+            drive = dict((n, f) for n, _, f in configs)[a.load_run]
+            end = time.time() + a.load_seconds
+            with torch.no_grad():
+                while time.time() < end:
+                    drive()
+                torch.cuda.synchronize()
+            print(f"load done: {a.load_run} for {a.load_seconds}s", flush=True)
+            return
+
         for name, k, fn in configs:
             torch.cuda.reset_peak_memory_stats()
             with torch.no_grad():
@@ -108,7 +128,7 @@ def main():
                     lat.append((time.perf_counter() - s) * 1e3)
                 t1 = time.time()
             lat.sort()
-            r = {"tag": a.tag, "run": name, "cams": ncam, "k": k, "dtype": a.dtype, "params_M": round(n_params, 1),
+            r = {"tag": a.tag, "board": a.board, "rep": a.rep, "run": name, "cams": ncam, "k": k, "dtype": a.dtype, "params_M": round(n_params, 1),
                  "lat_med_ms": round(statistics.median(lat), 1), "lat_p90_ms": round(lat[int(0.9 * len(lat)) - 1], 1),
                  "peak_mem_GB": round(torch.cuda.max_memory_allocated() / 1e9, 2), "window_s": round(t1 - t0, 1)}
             for rail, mw in rails(log, t0, t1).items():
@@ -122,9 +142,17 @@ def main():
             r[f"idle_{rail}_mW"] = round(mw)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     new = not os.path.exists(a.out)
-    fields = ["tag", "run", "cams", "k", "dtype", "params_M", "lat_med_ms", "lat_p90_ms", "peak_mem_GB", "window_s",
-              "busy_AGX_MODULE_mW", "idle_AGX_MODULE_mW", "busy_VDD_GPU_SOC_mW", "idle_VDD_GPU_SOC_mW",
-              "busy_VDD_CPU_CV_mW", "idle_VDD_CPU_CV_mW", "busy_VIN_SYS_5V0_mW", "idle_VIN_SYS_5V0_mW"]
+    # An existing file's header wins, so appending can never misalign. Otherwise derive the
+    # columns from the rows themselves: the Nano reports VDD_IN / VDD_CPU_GPU_CV / VDD_SOC, and a
+    # fixed AGX list silently dropped all three through extrasaction="ignore".
+    lead = ["tag", "board", "rep", "run", "cams", "k", "dtype", "params_M",
+            "lat_med_ms", "lat_p90_ms", "peak_mem_GB", "window_s"]
+    if new:
+        seen = dict.fromkeys(k for r in rows for k in r)
+        fields = lead + [k for k in seen if k not in lead]
+    else:
+        with open(a.out, newline="") as fh:
+            fields = next(csv.reader(fh))
     with open(a.out, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         if new:
