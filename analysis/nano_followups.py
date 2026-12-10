@@ -71,15 +71,26 @@ def emc():
     rows = [r for r in csv.DictReader(open(f)) if r["run"] == "chunk_k1"]
     if not rows:
         print("  no chunk_k1 rows\n"); return
+    # Latency alone cannot answer this. The pre-stated gate in bench/emc_precision_grid.sh is
+    # G-b: a cap that costs a delay step is disqualified whatever it saves, because one step from
+    # d=4 raises the arm-only E_succ floor above the reference. So report d and energy, not ms.
     g = collections.defaultdict(list)
     for r in rows:
-        g[r["tag"]].append(float(r["lat_med_ms"]))
-    print(f"  {'tag':38s} {'L ms':>8s}")
-    for tag in sorted(g, key=lambda k: st.median(g[k])):
-        print(f"  {tag:38s} {st.median(g[tag]):8.1f}")
-    Ls = [st.median(v) for v in g.values()]
+        g[r["tag"]].append((float(r["lat_med_ms"]), float(r["busy_VDD_IN_mW"]) / 1000.0))
+    def emc_of(tag):
+        return int(tag.rsplit("emc", 1)[1]) if "emc" in tag else 0
+    print(f"  {'EMC MHz':>8s} {'L ms':>8s} {'d':>3s} {'P_busy W':>9s} {'E/call J':>9s} {'vs 3199':>10s}")
+    stat = {}
+    for tag in sorted(g, key=lambda k: -emc_of(k)):
+        L = st.median([v[0] for v in g[tag]]); P = st.median([v[1] for v in g[tag]])
+        stat[emc_of(tag)] = (L, P, P * L / 1000.0, -(-L // 50))
+    base = stat.get(3199)
+    for mhz, (L, P, E, d) in stat.items():
+        rel = f"{100*(E-base[2])/base[2]:+.1f}%" if base else "--"
+        print(f"  {mhz:8d} {L:8.1f} {int(d):3d} {P:9.2f} {E:9.3f} {rel:>10s}")
+    Ls = [v[0] for v in stat.values()]
     rng = max(Ls) - min(Ls)
-    distinct = len(g)
+    distinct = len(stat)
     print()
     if distinct < 2:
         print("  CANNOT INTERPRET: only one distinct tag. The EMC write did not change the state")
@@ -90,8 +101,21 @@ def emc():
         print("  they do not, the governor overrode the write and nothing was swept. CLAUDE.md:")
         print("  'cells suspiciously similar to their controls' -- check the mechanism, not the output.")
     else:
-        print(f"  Range {rng:.1f} ms across {distinct} states -- the knob applied and it moves latency.")
-        print(f"  Best {min(g, key=lambda k: st.median(g[k]))}, worst {max(g, key=lambda k: st.median(g[k]))}.")
+        print(f"  Range {rng:.1f} ms across {distinct} EMC rates -- the knob applied and it moves latency.")
+        if base:
+            d0 = int(base[3])
+            kept = [(m, v) for m, v in stat.items() if int(v[3]) == d0 and m != 3199]
+            cost = [(m, v) for m, v in stat.items() if int(v[3]) > d0]
+            print(f"  G-b (no delay step): reference d={d0} at 3199 MHz.")
+            if kept:
+                best = min(kept, key=lambda kv: kv[1][2])
+                print(f"    PASSES at {', '.join(str(m) for m, _ in kept)} MHz; cheapest is "
+                      f"{best[0]} MHz at {100*(best[1][2]-base[2])/base[2]:+.1f}% energy per call.")
+            else:
+                print("    NO capped rate holds d. Every cap that saves energy costs a step.")
+            for m, v in cost:
+                print(f"    DISQUALIFIED {m} MHz: d {d0} -> {int(v[3])}, "
+                      f"{100*(v[2]-base[2])/base[2]:+.1f}% energy but a step of staleness.")
         print("  With the encoder at 95% of latency, this is the bandwidth limit showing up.")
     print()
 

@@ -260,29 +260,65 @@ The drift is an order of magnitude inside the measurement floor. **The short win
 hiding a thermal effect**, and the Nano holds its operating point for at least 35 minutes under
 load — which is the question a deployment actually asks, and the one a benchmark never answers.
 
-### EMC — untestable on this board, and a reproducibility gap on the other
+### EMC — I was wrong: the knob works, the repo was writing the wrong node
 
-The memory clock was the knob most likely to still pay, since the encoder is 95% of latency and
-plausibly bandwidth-bound. It cannot be tested here. `bench/emc_probe.sh` tries both write paths
-and **both are rejected with EINVAL**:
+**Retraction.** The previous version of this section said EMC "is not settable on this board".
+That is false, and the error was mine. `bench/set_power_state.sh` and `bench/emc_probe.sh` write
+the bpmp debugfs pair `mrq_rate_locked` + `rate`, which is rejected with EINVAL on both boards.
+The node that works is:
 
 ```
-candidate D: clk_max_rate, a ceiling   -> write rejected (EINVAL)
-candidate E: clk_rate, a direct set    -> write rejected (EINVAL)
-baseline: live 204 MHz, ceiling 3199 MHz
+/sys/kernel/nvpmodel_clk_cap/emc     # value in Hz; present on AGX Orin and Orin Nano alike
 ```
 
-`bench/set_power_state.sh` caught this itself — it verifies the readback and refused to run
-rather than reporting a state it had not reached. **This is "untestable", not "no effect".** A
-knob that never applied is indistinguishable in the output from a knob that does not matter, and
-`analysis/nano_followups.py` refuses to read the single-tag result as a null for that reason.
+It is the node `nvpmodel` caps through itself, and the one `bench/emc_precision_grid.sh` was
+already using — which is exactly why October's runs succeeded by hand while nothing in the repo
+could repeat them. A knob that never applied and a knob that does not matter produce identical
+CSVs, and for a day I read one as the other.
 
-**The gap this exposes is on the AGX, not the Nano.** `set_power_state.sh`'s own error says
-October's EMC runs "were done by hand, outside the repo". So the AGX's two EMC states —
-`emccap2133` at 96.2 ms / 27.41 W and `emccap665` at 146.0 ms / 21.51 W, a 51.8% latency swing
-for 5.90 W — are real measurements that **cannot currently be reproduced from this repository**.
-That is worth fixing before the paper quotes them, and it is why only 2 of 12 AGX states ever
-set EMC at all.
+**The kernel snaps, it does not refuse.** This is the part that would have corrupted the labels.
+A requested rate is silently moved to the nearest valid DVFS point. Measured on both boards:
+
+| asked | AGX gives | Nano gives |
+|---|---|---|
+| 2133 | **2133** | **2133** |
+| 1600 / 1331 / 1066 / 800 | 2133 | 2133 |
+| 665 | **666** | **666** |
+| **666** | 2133 | 2133 |
+| 408 | 666 | 666 |
+| 204 | **204** | **204** |
+
+**Valid points are 204, 666, 2133, 3199 MHz** and nothing else. Note the third row: the snap
+rounds *up*, and the point that reads back as "666" is really a shade under 666, so asking for
+666 overshoots it onto 2133. **The request that works is 665** — which is why October's tag is
+`_emccap665` and not a typo. I hit this live: one arm of the Nano sweep silently re-measured
+2133 under a 666 label. So a request is not evidence of a
+rate: the tag now carries the value read *back*. The old code would have labelled a 2133 MHz
+measurement `_emccap1066` and buried a duplicate of the uncapped grid inside the sweep. One
+consequence for old rows: **the AGX's `_emccap665` points are physically 666 MHz**, the same
+state this script now tags `_emccap666`.
+
+### The reproducibility gap is closed, end to end
+
+`MAXN_gpu1300_emccap2133` is the canonical operating point — every headline number in this
+project is derived from it, including `E_succ` 355 J, L 96.2 ms, d=2 and the 30.2% removable
+share. Until now no script in the repo could set it. Verified on the AGX:
+
+```
+$ sudo EMC_MHZ=2133 bash bench/set_power_state.sh 0 1300
+state: board=NVIDIA Jetson AGX Orin Developer Kit  mode=0 (MAXN)
+       gpu=1300MHz (cap 1300)  emc=204MHz live / 2133MHz ceiling  fan_pwm=160
+MAXN_gpu1300_emccap2133
+```
+
+The tag matches the one the measurements carry, the ceiling reads back at 2133, and `restore`
+returns the board to MAXN with EMC unlocked. **The state the paper's central claim rests on can
+now be re-created from the repository.**
+
+The fallback is therefore not needed, but it was computed and is worth recording: re-anchoring
+to the uncapped `MAXN_gpu1300` would have cost +2.5 ms and +1.55% `E_succ` (355.0 → 360.5 J,
+removable 30.2% → 28.9%) with **d and success unchanged at 2 and 76%**. No argument in the
+project depended on the cap.
 
 ## Provenance
 

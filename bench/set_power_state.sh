@@ -185,6 +185,11 @@ if [ -n "$EMC_MHZ" ]; then
     # refusing it: 665 comes back 666, and 1866/1600/1331/1066/800 all come back 2133. So the
     # read-back is the only thing that knows what was really set, and EMC_GOT -- not EMC_MHZ --
     # is what the tag must carry. Measured points on both boards: 204, 666, 2133, 3199.
+    #
+    # ASK 665, NOT 666. The snap rounds UP to the nearest valid point, and the rate that reads
+    # back as "666 MHz" is actually just under 666, so a request for 666 overshoots it and lands
+    # on 2133. That is why October's tag is _emccap665: it is the request that works, not a typo.
+    # The failure is silent and expensive -- it ran a duplicate of the 2133 arm for 4 minutes.
     EMC_GOT=$(awk '{printf "%.0f", $1/1e6}' "$EMCCAP")
     if [ "$EMC_GOT" != "$uncapped" ]; then
       EMC_LOCKED=1
