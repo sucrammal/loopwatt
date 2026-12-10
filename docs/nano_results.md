@@ -238,12 +238,60 @@ This is the project's own argument applied to itself: per-inference thinking say
 expert, because that is where TensorRT showed a 6.5× win. Thinking in steps of the staircase says
 the expert win was already spent, and the encoder is the only thing left that can move `d`.
 
+## Follow-ups: thermal drift, and an EMC knob that does not exist here
+
+### Thermal drift — a clean negative, and the one that matters for deployment
+
+Every latency figure in this project comes from a window of 15 s or less. Nobody had asked
+whether the board holds that for the length of an actual episode, and the operating point has
+only 15 ms of margin before `d` steps from 4 to 5, which would cost 12 points of success.
+
+**302 passes over 35 minutes of continuous inference at `MAXN_SUPER_gpu1020`, TensorRT:**
+
+| | |
+|---|---|
+| latency, first → last | 185.8 → 185.9 ms |
+| drift | **+0.10 ms (+0.1%)** |
+| within-pass p90−median spread | 0.70 ms |
+| `d` | 4 → 4, unchanged |
+| margin to `d=5` | 14.1 ms (7.6% of current latency) |
+
+The drift is an order of magnitude inside the measurement floor. **The short windows are not
+hiding a thermal effect**, and the Nano holds its operating point for at least 35 minutes under
+load — which is the question a deployment actually asks, and the one a benchmark never answers.
+
+### EMC — untestable on this board, and a reproducibility gap on the other
+
+The memory clock was the knob most likely to still pay, since the encoder is 95% of latency and
+plausibly bandwidth-bound. It cannot be tested here. `bench/emc_probe.sh` tries both write paths
+and **both are rejected with EINVAL**:
+
+```
+candidate D: clk_max_rate, a ceiling   -> write rejected (EINVAL)
+candidate E: clk_rate, a direct set    -> write rejected (EINVAL)
+baseline: live 204 MHz, ceiling 3199 MHz
+```
+
+`bench/set_power_state.sh` caught this itself — it verifies the readback and refused to run
+rather than reporting a state it had not reached. **This is "untestable", not "no effect".** A
+knob that never applied is indistinguishable in the output from a knob that does not matter, and
+`analysis/nano_followups.py` refuses to read the single-tag result as a null for that reason.
+
+**The gap this exposes is on the AGX, not the Nano.** `set_power_state.sh`'s own error says
+October's EMC runs "were done by hand, outside the repo". So the AGX's two EMC states —
+`emccap2133` at 96.2 ms / 27.41 W and `emccap665` at 146.0 ms / 21.51 W, a 51.8% latency swing
+for 5.90 W — are real measurements that **cannot currently be reproduced from this repository**.
+That is worth fixing before the paper quotes them, and it is why only 2 of 12 AGX states ever
+set EMC at all.
+
 ## Provenance
 
 | file | what | status |
 |---|---|---|
 | `results/smolvla_feasibility_nano.csv` | native + TensorRT, 8 clocks × 5 runs × 3 reps | MEASURED, 240 rows |
 | `results/rail_split_nano_steady.csv` | 25 s steady-state rails, SmolVLA K=1 load | MEASURED, 48 rows, all 8 states |
+| `results/nano_thermal_drift.csv` | 35 min continuous load at the TRT operating point | MEASURED, 604 rows |
+| `results/smolvla_emc_nano.csv` | EMC sweep | FAILED, knob not settable on this board |
 | `results/rail_split_nano.csv` | CPU-only rail bracket, Dec 1 | MEASURED, 12 rows |
 | `results/chunk_bench.csv` | Diffusion Policy, both boards | MEASURED, 136 Nano rows |
 
