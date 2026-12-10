@@ -48,6 +48,10 @@ def main():
     ap.add_argument("--tag", default="", help="power state label, e.g. MAXN_gpu1300")
     ap.add_argument("--board", default="agx_orin", help="board the row was measured on")
     ap.add_argument("--rep", type=int, default=0, help="replicate index; the AGX grid has none")
+    ap.add_argument("--load-seconds", type=float, default=0,
+                    help="pure load generator for bench/rail_split.py: run one config in a loop "
+                         "for this long, measure nothing, write nothing")
+    ap.add_argument("--load-run", default="chunk_k1", help="which config --load-seconds drives")
     a = ap.parse_args()
 
     dev = "cuda"
@@ -65,10 +69,12 @@ def main():
     n_params = sum(p.numel() for p in model.parameters()) / 1e6
     H, W = cfg.resize_imgs_with_padding
 
-    log = tempfile.NamedTemporaryFile(prefix="tegra_", suffix=".log", delete=False).name
-    tegra = subprocess.Popen(["tegrastats", "--interval", "100", "--logfile", log])
-    time.sleep(2)
-    t_idle0 = time.time(); time.sleep(5); t_idle1 = time.time()
+    log, tegra, t_idle0, t_idle1 = None, None, 0.0, 0.0
+    if not a.load_seconds:
+        log = tempfile.NamedTemporaryFile(prefix="tegra_", suffix=".log", delete=False).name
+        tegra = subprocess.Popen(["tegrastats", "--interval", "100", "--logfile", log])
+        time.sleep(2)
+        t_idle0 = time.time(); time.sleep(5); t_idle1 = time.time()
 
     rows = []
     for ncam in [int(x) for x in a.cams.split(",")]:
@@ -96,6 +102,18 @@ def main():
                 else:
                     model.sample_actions(imgs, masks, tok, tmask, state, noise=noise)
             configs.append((f"chunk_k{k}", k, full))
+
+        if a.load_seconds:
+            # Hold the board under a steady, representative load while rail_split.py samples it.
+            # Measuring here too would mean two tegrastats processes fighting over the same device.
+            drive = dict((n, f) for n, _, f in configs)[a.load_run]
+            end = time.time() + a.load_seconds
+            with torch.no_grad():
+                while time.time() < end:
+                    drive()
+                torch.cuda.synchronize()
+            print(f"load done: {a.load_run} for {a.load_seconds}s", flush=True)
+            return
 
         for name, k, fn in configs:
             torch.cuda.reset_peak_memory_stats()

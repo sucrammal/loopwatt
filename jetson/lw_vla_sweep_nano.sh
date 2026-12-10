@@ -27,6 +27,8 @@ OUT=${OUT:-results/smolvla_feasibility_nano.csv}
 REPS=${REPS:-3}
 CLOCKS=${CLOCKS:-"1020 918 816 714 612 510 408 306"}
 STEPS=${STEPS:-1,2,4,10}
+ENGINE_DIR=${ENGINE_DIR:-}          # set to sweep trt_fp16_expert instead of native
+ENG=""; [ -n "$ENGINE_DIR" ] && ENG="--engine-dir $ENGINE_DIR"
 MODE=2                                   # MAXN_SUPER; see the table in bench/set_power_state.sh
 PY="$ENV/bin/python"
 [ -x "$PY" ] || { echo "no venv python at $PY" >&2; exit 1; }
@@ -70,7 +72,7 @@ for rep in $(seq 1 "$REPS"); do
     sleep 3
     $AS_USER flock /tmp/lw_gpu.lock "$PY" analysis/smolvla_feasibility.py \
       --tag "$TAG" --board orin_nano --rep "$rep" --steps "$STEPS" --cams 2 \
-      --iters 15 --warmup 3 --out "$OUT" || echo "bench failed at $TAG rep $rep" >&2
+      --iters 15 --warmup 3 --out "$OUT" $ENG || echo "bench failed at $TAG rep $rep" >&2
   done
 done
 echo "NANO SMOLVLA SWEEP DONE -> $OUT"
