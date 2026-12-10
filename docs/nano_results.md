@@ -78,7 +78,7 @@ difference between the two boards here. The AGX lands at `d=3`, inside the flat 
 at `d=4`, where latency is free. The Nano lands at `d=5`, past it. The 12-point success gap is
 not the Nano being a worse accelerator — it is the Nano falling off the shelf.
 
-## MEASURED: the Nano's own operating point (native)
+## MEASURED: the Nano's own operating point
 
 Phase 2 landed, so the power columns are now steady-state over 25 s windows rather than the
 sweep's 2.6-15.2 s ones. `analysis/nano_operating_point.py` picks:
@@ -88,12 +88,22 @@ sweep's 2.6-15.2 s ones. `analysis/nano_operating_point.py` picks:
 
 Set against the AGX's operating point, where the same script reads duty 19.2% and E_succ 355 J:
 
-| | AGX (`trt_fp16_expert`) | Nano (`native`) |
+Both boards run `trt_fp16_expert` at their own optimum, so this is like-for-like. The AGX
+numbers come from `analysis/operating_point.py`, which hardcodes `trt_fp16_expert` — every
+headline AGX figure in this project is TensorRT, not native.
+
+| | AGX (`trt_fp16_expert`) | Nano (`trt_fp16_expert`) |
 |---|---|---|
-| duty cycle | 19.2% busy | **58.6% busy** |
-| removable share of SoC energy | 30.2% | 24-46% |
-| arm share of E_succ | 70.8% | 77.4% |
-| E_succ | 355 J | 506 J |
+| state | `MAXN_gpu1300_emccap2133` | `MAXN_SUPER_gpu1020` |
+| latency / staleness | 96.2 ms, d=2 | 184.8 ms, d=4 |
+| success | 76% | 74% |
+| duty cycle | 19.2% busy | **37.0% busy** |
+| removable share of SoC energy | 30.2% | 20-37% |
+| arm share of E_succ | 70.8% | 78.3% |
+| E_succ | 355 J | 339 J |
+
+Both land inside the shelf (d≤4), which is why the success rates are within 2 points despite the
+Nano taking 1.92× as long.
 
 The duty cycle is the interesting row: the AGX idles for four fifths of every control window,
 which is why so little of its SoC energy is reachable by any kernel, while the Nano is busy for
@@ -172,7 +182,7 @@ the AGX's 64, so the engine build itself may not even succeed.
 
 | file | what | status |
 |---|---|---|
-| `results/smolvla_feasibility_nano.csv` | native grid, 8 clocks × 5 runs × 3 reps | MEASURED, 120 rows |
+| `results/smolvla_feasibility_nano.csv` | native + TensorRT, 8 clocks × 5 runs × 3 reps | MEASURED, 240 rows |
 | `results/rail_split_nano_steady.csv` | 25 s steady-state rails, SmolVLA K=1 load | MEASURED, 24 rows, 4 states |
 | `results/rail_split_nano.csv` | CPU-only rail bracket, Dec 1 | MEASURED, 12 rows |
 | `results/chunk_bench.csv` | Diffusion Policy, both boards | MEASURED, 136 Nano rows |
