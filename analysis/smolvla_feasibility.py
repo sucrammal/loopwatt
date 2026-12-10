@@ -46,6 +46,8 @@ def main():
     ap.add_argument("--warmup", type=int, default=5)
     ap.add_argument("--engine-dir", default="", help="TensorRT expert engine dir (runtime/trt_smolvla.py); chunk runs use it")
     ap.add_argument("--tag", default="", help="power state label, e.g. MAXN_gpu1300")
+    ap.add_argument("--board", default="agx_orin", help="board the row was measured on")
+    ap.add_argument("--rep", type=int, default=0, help="replicate index; the AGX grid has none")
     a = ap.parse_args()
 
     dev = "cuda"
@@ -108,7 +110,7 @@ def main():
                     lat.append((time.perf_counter() - s) * 1e3)
                 t1 = time.time()
             lat.sort()
-            r = {"tag": a.tag, "run": name, "cams": ncam, "k": k, "dtype": a.dtype, "params_M": round(n_params, 1),
+            r = {"tag": a.tag, "board": a.board, "rep": a.rep, "run": name, "cams": ncam, "k": k, "dtype": a.dtype, "params_M": round(n_params, 1),
                  "lat_med_ms": round(statistics.median(lat), 1), "lat_p90_ms": round(lat[int(0.9 * len(lat)) - 1], 1),
                  "peak_mem_GB": round(torch.cuda.max_memory_allocated() / 1e9, 2), "window_s": round(t1 - t0, 1)}
             for rail, mw in rails(log, t0, t1).items():
@@ -122,9 +124,17 @@ def main():
             r[f"idle_{rail}_mW"] = round(mw)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     new = not os.path.exists(a.out)
-    fields = ["tag", "run", "cams", "k", "dtype", "params_M", "lat_med_ms", "lat_p90_ms", "peak_mem_GB", "window_s",
-              "busy_AGX_MODULE_mW", "idle_AGX_MODULE_mW", "busy_VDD_GPU_SOC_mW", "idle_VDD_GPU_SOC_mW",
-              "busy_VDD_CPU_CV_mW", "idle_VDD_CPU_CV_mW", "busy_VIN_SYS_5V0_mW", "idle_VIN_SYS_5V0_mW"]
+    # An existing file's header wins, so appending can never misalign. Otherwise derive the
+    # columns from the rows themselves: the Nano reports VDD_IN / VDD_CPU_GPU_CV / VDD_SOC, and a
+    # fixed AGX list silently dropped all three through extrasaction="ignore".
+    lead = ["tag", "board", "rep", "run", "cams", "k", "dtype", "params_M",
+            "lat_med_ms", "lat_p90_ms", "peak_mem_GB", "window_s"]
+    if new:
+        seen = dict.fromkeys(k for r in rows for k in r)
+        fields = lead + [k for k in seen if k not in lead]
+    else:
+        with open(a.out, newline="") as fh:
+            fields = next(csv.reader(fh))
     with open(a.out, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         if new:
