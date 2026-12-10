@@ -88,6 +88,23 @@ echo "=== baseline, uncapped ==="
 measure "no cap"
 
 echo
+echo "=== candidate C: nvpmodel_clk_cap, the node nvpmodel itself uses ==="
+# This is the one that works on both boards, and the one October's runs used. Kept first among
+# the candidates for that reason. It SNAPS to the nearest valid DVFS point instead of refusing an
+# invalid one, so the readback is the only record of what was really set.
+NVCAP=/sys/kernel/nvpmodel_clk_cap/emc
+if [ -w "$NVCAP" ]; then
+  nv_orig=$(cat "$NVCAP")
+  echo $((WANT_MHZ * 1000000)) > "$NVCAP" 2>/dev/null
+  nv_got=$(awk '{printf "%.0f", $1/1e6}' "$NVCAP")
+  report "nvpmodel_clk_cap -> ${nv_got} MHz"
+  echo "$nv_orig" > "$NVCAP"
+  report "restored"
+else
+  echo "  $NVCAP absent or not writable"
+fi
+
+echo
 echo "=== candidate D: clk_max_rate, a ceiling ==="
 if [ -w "$CLK/clk_max_rate" ]; then
   was=$(cat "$CLK/clk_max_rate")
