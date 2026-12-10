@@ -1030,11 +1030,18 @@ comparable even at identical tag, K and T_a.
 | | AGX Orin 64 GB | Orin Nano 8 GB (Super) |
 |---|---|---|
 | `board` column | `agx_orin` | `orin_nano` |
-| Stack | JetPack 6.0 / L4T R36.3, CUDA 12.2 | — |
-| tegrastats rail | `AGX_MODULE` | `VDD_IN` |
-| Power modes | 0 `MAXN` (GPU cap 1300.5), 1 `MODE_15W` (408), 2 `MODE_30W` (612), 3 `MODE_50W` (816) | `MAXN_SUPER` |
+| Stack | JetPack 6.0 / L4T R36.3, CUDA 12.2 | torch 2.11 + TRT 10.3 in `/data/venvs/loopwatt` |
+| tegrastats rail | `AGX_MODULE` (module only, omits the 0x41 rail) | `VDD_IN` (whole carrier board) |
+| Rail decomposition | `VDD_GPU_SOC` / `VDD_CPU_CV` split | **impossible** — one `VDD_CPU_GPU_CV` rail |
+| Power modes | 0 `MAXN` (GPU cap 1300.5), 1 `MODE_15W` (408), 2 `MODE_30W` (612), 3 `MODE_50W` (816) | 2 `MAXN_SUPER` |
 | GPU clocks swept | 306–1300 MHz | 306–1020 MHz, 8 steps |
-| Status | **Borrowed** | — |
+| SmolVLA | `results/smolvla_feasibility.csv` | `results/smolvla_feasibility_nano.csv`, 240 rows, 3 reps |
+| Status | **Borrowed** | Shawn's; second user `rebekahwang` logged in, hold `/tmp/lw_gpu.lock` |
+
+Because `AGX_MODULE` undercounts the AGX and `VDD_IN` overcounts the Nano, a cross-board
+inequality is safe in exactly one direction: `Nano_whole < AGX_partial ≤ AGX_whole`. That licenses
+"the Nano reaches a lower E_succ, and the true gap is larger than measured" and nothing more — no
+ratio, no percentage. See `docs/nano_results.md`.
 
 Arm: SO-100 follower + leader, Feetech STS3215 ids 1–6, calibrations `my_follower` / `my_leader`.
 Cameras `front` (overhead) and `wrist`, MJPG 640×480 @ 30 fps, addressed by `/dev/v4l/by-id/` path,
@@ -1086,6 +1093,7 @@ bottleneck **B3**.
 | phase-conditioned horizon — negative | `sim/run_phase_horizon.sh` | `phase_horizon.csv` (200, seed 9500) | `analysis/phase_horizon_grade.py` |
 | the operating point / `E_succ` frontier | `bench/run_grid.sh`, `bench/run_rail_grid.sh` | `results/smolvla_feasibility.csv` (125) | `analysis/e_succ_frontier.py`, `analysis/slack_value.py` |
 | ActTune's latency budget, priced | — | `results/smolvla_feasibility.csv` | `analysis/acttune_budget.py` |
+| the Nano's own operating point | `jetson/nano_overnight.sh` (chains all phases) | `results/smolvla_feasibility_nano.csv` (240), `results/rail_split_nano_steady.csv` (24) | `analysis/nano_operating_point.py` |
 | P1 hardware grid (diffusion policy, pre-pivot) | `bench/run_overnight.sh` | `results/chunk_bench.csv` (1238) | `analysis/grid_report.py` + **`analysis/grid_defects.py`** |
 | website clips | `sim/record_videos.sh` | `website_videos.csv` (6) → `sim/out/videos/website/` | — |
 
@@ -1126,8 +1134,13 @@ These are not style preferences. Each one is here because its absence cost us a 
 - **Recompute, don't inherit.** Numbers come from the committed CSVs, not from the last write-up.
   Three P2 figures did not survive the first real audit.
 - **A difference with no error bar is not a finding.** Compare every effect against the replicate
-  scatter (0.024 W median on the AGX). The Orin Nano grid has **no replicates** — one run per cell —
-  so its argmin margins (0.001–0.132 W) are suggestive, not established.
+  scatter (0.024 W median on the AGX). The Orin Nano **Diffusion Policy** grid still has no
+  replicates — one run per cell — so its argmin margins (0.001–0.132 W) are suggestive, not
+  established. The Nano **SmolVLA** grid has 3 replicates per cell as of Dec 10, and one cell
+  (`gpu306`, 22.8 ms spread) fails the 15 ms scatter floor and is refused by the grader. Note the
+  Nano's steady-state rails carry sd ≈ 1.1 W against a 4–6 W busy−idle delta, about fifty times
+  looser than the AGX, because the load is real inference with its own duty cycle inside the
+  window — so Nano removable-energy figures are intervals, never point estimates.
 - **Say what a metric compares against and what it structurally cannot see**, before quoting a value.
   `e_joint` compares the policy against *itself* at high K, so it measures self-consistency and
   cannot tell a good action from a confident wrong one. `e_gt` compares against the human's recorded
@@ -1154,7 +1167,7 @@ These are not style preferences. Each one is here because its absence cost us a 
 | `sim/` | LIBERO rollouts. **`libero_rollout.py` is the single harness** every sim result comes from — compression, delay, horizon, phases, video, all flags on one script. `run_*.sh` are thin pre-stated-gate wrappers around it. | `sim/libero_rollout.py --help` |
 | `analysis/` | Graders. One script per claim, stdlib-only, each with a docstring saying what it compares against and what it cannot see. | the table above |
 | `bench/` | On-board measurement (AGX/Nano): latency, power rails, clocks. Needs the board and `/tmp/lw_gpu.lock`. | `bench/run_grid.sh` |
-| `results/` | Board measurements (committed, small). | `smolvla_feasibility.csv` |
+| `results/` | Board measurements (committed, small). | `smolvla_feasibility.csv`, `smolvla_feasibility_nano.csv`, `rail_split_nano_steady.csv` |
 | `sim/results/` | Rollout CSVs, one row per episode (committed). | — |
 | `export/`, `runtime/`, `jetson/` | TensorRT export and the ONNX/TRT runtime path for the P1 diffusion policy. **Pre-pivot**; not on the SmolVLA path. | `export/` |
 | `robot/` | SO-100 hardware: follower config, calibration, teleop capture. **Pre-pivot.** | — |

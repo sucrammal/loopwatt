@@ -59,19 +59,27 @@ def compute_energy_j(n_infer, latency_ms, total_steps, p_busy_w, p_idle_w, dt_ms
     return p_busy_w * busy_s + p_idle_w * (wall_s - busy_s)
 
 
-def load_smolvla(path=ROOT / "results/smolvla_feasibility.csv", cams=2):
-    """(tag, engine, k) -> L_med, L_p90, P_busy, P_idle for SmolVLA on the AGX."""
-    d = pd.read_csv(path)
+# Each board reports a different module rail, so the power column name follows the board. The
+# two are NOT comparable: AGX_MODULE omits the 0x41 chip's rail, and the Nano's VDD_IN includes
+# the carrier board. Latency is comparable; watts are not. See docs/nano_results.md.
+SMOLVLA_CSV = {"agx_orin": ("results/smolvla_feasibility.csv", "AGX_MODULE"),
+               "orin_nano": ("results/smolvla_feasibility_nano.csv", "VDD_IN")}
+
+
+def load_smolvla(board="agx_orin", cams=2, path=None):
+    """(tag, engine, k) -> L_med, L_p90, P_busy, P_idle for SmolVLA on one board."""
+    rel, rail = SMOLVLA_CSV[board]
+    d = pd.read_csv(path or ROOT / rel)
     d = d[(d.cams == cams) & d.run.str.startswith("chunk_k")].copy()
     d["engine"] = d.dtype.map({v: k for k, v in ENGINES.items()})
     d["k"] = d.run.str.replace("chunk_k", "", regex=False).astype(int)
     t = (d.groupby(["tag", "engine", "k"])
          .agg(L_med=("lat_med_ms", "median"), L_p90=("lat_p90_ms", "median"),
-              P_busy=("busy_AGX_MODULE_mW", "median"), P_idle=("idle_AGX_MODULE_mW", "median"),
+              P_busy=(f"busy_{rail}_mW", "median"), P_idle=(f"idle_{rail}_mW", "median"),
               n=("lat_med_ms", "size"))
          .reset_index())
     t[["P_busy", "P_idle"]] /= 1000.0
-    t["board"] = "agx_orin"
+    t["board"] = board
     t["policy"] = "smolvla"
     # 'unpinned' is the governor, not a state a controller would choose; keep it but flag it.
     t["pinned"] = ~t.tag.str.contains("unpinned")
@@ -122,14 +130,14 @@ def annotate(t, ta, dt_ms=DT_MS_SIM, d_roof=D_ROOF):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--policy", default="smolvla", choices=["smolvla", "dp"])
-    ap.add_argument("--board", default="agx_orin", help="dp only; smolvla is AGX only for now")
+    ap.add_argument("--board", default="agx_orin", choices=["agx_orin", "orin_nano"])
     ap.add_argument("--k", type=int, nargs="*", default=None)
     ap.add_argument("--ta", type=int, default=10)
     ap.add_argument("--dt-ms", type=float, default=DT_MS_SIM)
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
 
-    t = load_smolvla() if a.policy == "smolvla" else load_dp(board=a.board)
+    t = load_smolvla(board=a.board) if a.policy == "smolvla" else load_dp(board=a.board)
     if a.k:
         t = t[t.k.isin(a.k)]
     t = annotate(t, a.ta, a.dt_ms)

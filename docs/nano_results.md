@@ -95,14 +95,15 @@ Set against the AGX's operating point, where the same script reads duty 19.2% an
 | arm share of E_succ | 70.8% | 77.4% |
 | E_succ | 355 J | 506 J |
 
-The duty cycle is the interesting row. The AGX idles for four fifths of every control window,
-which is why so little of its SoC energy is reachable by any kernel. The Nano is busy for most
-of its window, so a larger share of its compute energy is in principle removable. **That is the
-one place where a compute knob should pay better on the smaller board** — and it is a
-within-board statement on each side, so it survives the rail incomparability.
+The duty cycle is the interesting row: the AGX idles for four fifths of every control window,
+which is why so little of its SoC energy is reachable by any kernel, while the Nano is busy for
+most of its.
 
-It is also not like-for-like yet: the AGX row is TensorRT and the Nano row is native PyTorch.
-Phase 3b fixes that.
+An earlier draft of this file read a larger removable share on the Nano as "the one place a
+compute knob should pay better on the smaller board". **That does not survive the like-for-like
+comparison below** — once both boards run TensorRT the removable shares are 20–37% (Nano) and
+30.2% (AGX), which overlap. The duty-cycle difference is real; the removable-share difference is
+not resolved at this board's precision.
 
 ### The precision of the removable figure
 
@@ -112,7 +113,48 @@ window. Propagated, the removable share is **24-46% of SoC energy, not 35.4%**. 
 floor is 0.024 W, roughly fifty times tighter, so this is a Nano-specific limit on precision and
 the grader now prints the interval rather than the point estimate.
 
-## PREDICTED, and the point of phase 3
+## MEASURED: TensorRT, and the prediction below was right
+
+Phase 3 built the engine on the Nano and swept it: 120 more rows, 3 replicates, 0 failures.
+
+| dtype | best quotable state | L (ms) | d | success | E_succ |
+|---|---|---|---|---|---|
+| native | `MAXN_SUPER_gpu612` | 293.0 | 6 | 60% | 506 J |
+| `trt_fp16_expert` | `MAXN_SUPER_gpu1020` | 184.8 | **4** | **74%** | **339 J** |
+
+**TensorRT puts the Nano back on the shelf.** Native lands at d=5–6, past the flat region;
+TensorRT lands at d=4, the last step inside it. Success goes 60% → 74% and energy per
+successful task falls **33%**, from 506 J to 339 J.
+
+So the claim for this board is not "TensorRT is 1.6× faster". It is that **on the Nano,
+TensorRT is what keeps the policy on the accuracy shelf** — the same speedup on the AGX merely
+moves it from d=3 to d=2, both already inside the shelf, and buys accuracy worth 2 points. The
+identical kernel change is worth 14 points on the smaller board and 2 on the larger one, and the
+step function is the entire reason.
+
+The prediction written below before the run said ~174 ms, d=4, 74%. Measured: 184.8 ms, d=4,
+74%. The latency estimate was 6% optimistic; the staleness bucket and the success rate were
+exactly right.
+
+### One cross-board energy claim is safe, in one direction only
+
+Normally none are. But the two rails are biased in opposite directions:
+
+- `AGX_MODULE` omits the 0x41 chip's rail (noted in `bench/rail_split.py`), so it **undercounts**
+  the AGX.
+- The Nano's `VDD_IN` is the whole module input including the carrier board, so it **overcounts**
+  the Nano relative to a module-only figure.
+
+Measured at each board's own TensorRT optimum: Nano busy 12.01 W against AGX busy 27.41 W. Since
+`Nano_whole < AGX_partial ≤ AGX_whole`, the inequality survives correcting both rails in the
+direction that hurts the Nano. The same holds for the composed figure: **E_succ 339 J on the Nano
+against 355 J on the AGX**, with the Nano's being the more inclusive measurement.
+
+What may be said: *the Nano reaches a lower energy per successful task than the AGX, and the
+true gap is larger than the measured one.* What may not: any ratio, percentage or "X times less
+power". The magnitude stays unquotable no matter how many runs we do.
+
+## The prediction, left in place for the record
 
 TensorRT on the action expert takes the AGX from 137.4 ms to 96.2 ms, a 1.43× speedup, moving it
 from `d=3` to `d=2`. If the same speedup transferred to the Nano, 248.1 ms would become ~174 ms —
