@@ -178,12 +178,72 @@ It is a prediction. A TensorRT speedup has no obligation to transfer across boar
 SM count, different memory bandwidth, different kernel selection — and the Nano has 8 GB against
 the AGX's 64, so the engine build itself may not even succeed.
 
+## The Nano reproduces the AGX's frontier structure
+
+With steady-state rails on all eight states (the first pass covered four), the three fastest
+TensorRT states all land on the same step and are separated only by energy:
+
+| state | L | d | success | E_succ |
+|---|---|---|---|---|
+| `MAXN_SUPER_gpu1020` | 184.8 ms | 4 | 74% | 339.2 J |
+| `MAXN_SUPER_gpu918` | 186.8 ms | 4 | 74% | 338.1 J |
+| `MAXN_SUPER_gpu816` | 200.0 ms | 4 | 74% | **337.3 J** |
+
+**The cheapest of the three is the slowest of the three.** Success is identical because `d` is
+identical, so the only thing left to choose on is energy, and the extra 15 ms costs nothing. That
+is exactly what `analysis/slack_value.py` does on the AGX — spend slack inside the shelf on a
+cheaper state — arrived at independently on a different board.
+
+The three are 1.9 J apart, which is **inside the 1.16 W rail sd**, so they are indistinguishable
+rather than ranked. The honest statement is that the top of the Nano's TensorRT frontier is flat
+across `gpu816`–`gpu1020`, and any of the three is a correct choice. Quoting a winner would be
+over-reading the instrument.
+
+The native optimum also moved, from `gpu612` to `gpu918` at 482 J, once `gpu918` had steady-state
+power rather than a short-window estimate — which is why the grader refuses short-window cells
+instead of ranking them.
+
+## Where the latency actually is, and why that redirects the next optimisation
+
+From `prefix_only` against `chunk_k1` in the committed grids. No new measurement — this was
+sitting in the data.
+
+| | total | prefix (SmolVLM encoder) | action expert |
+|---|---|---|---|
+| AGX, native | 137.4 ms | 87.2 (63.5%) | 50.2 |
+| AGX, `trt_fp16_expert` | 96.2 ms | **88.5 (92.0%)** | 7.7 |
+| Nano, native | 248.1 ms | 176.2 (71.0%) | 71.9 |
+| Nano, `trt_fp16_expert` | 184.8 ms | **176.2 (95.3%)** | 8.6 |
+
+Two things fall out.
+
+**TensorRT on the action expert has finished its job.** It took the expert from 50.2 to 7.7 ms on
+the AGX and from 71.9 to 8.6 ms on the Nano — 6.5× and 8.4×. The expert is now 5–8% of total
+latency, so every further gain available there is bounded by about 8 ms. The prefix is unchanged
+across dtypes on each board (88.5 vs 87.2, and 176.2 vs 176.2), which is also a clean confirmation
+that the engine only ever touched the expert, as designed.
+
+**What is left is the vision encoder, and its value depends entirely on which board.** On the AGX
+it is worth nothing: d=2 is the shelf floor, so even a free encoder cannot buy accuracy. On the
+Nano it is worth two steps of the staircase — 176 of 185 ms is encoder, so a 2× encoder speedup
+would land near 97 ms and reach d=2, matching the AGX outright, while further expert work cannot
+buy even one step.
+
+The cross-board penalty sits in the same place: **2.02× on the prefix against 1.43× on the
+expert.** The Nano is not uniformly slower, it is specifically worse at the vision encoder, which
+is consistent with a bandwidth limit — and the Nano has been running at 204 MHz EMC live against
+a 3199 MHz ceiling, a knob the sweep never varied.
+
+This is the project's own argument applied to itself: per-inference thinking says optimise the
+expert, because that is where TensorRT showed a 6.5× win. Thinking in steps of the staircase says
+the expert win was already spent, and the encoder is the only thing left that can move `d`.
+
 ## Provenance
 
 | file | what | status |
 |---|---|---|
 | `results/smolvla_feasibility_nano.csv` | native + TensorRT, 8 clocks × 5 runs × 3 reps | MEASURED, 240 rows |
-| `results/rail_split_nano_steady.csv` | 25 s steady-state rails, SmolVLA K=1 load | MEASURED, 24 rows, 4 states |
+| `results/rail_split_nano_steady.csv` | 25 s steady-state rails, SmolVLA K=1 load | MEASURED, 48 rows, all 8 states |
 | `results/rail_split_nano.csv` | CPU-only rail bracket, Dec 1 | MEASURED, 12 rows |
 | `results/chunk_bench.csv` | Diffusion Policy, both boards | MEASURED, 136 Nano rows |
 
