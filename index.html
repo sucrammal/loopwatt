@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LoopWatt: Energy per Successful Task for Chunked Robot Policies on an Edge SoC</title>
+<meta name="description" content="Does choosing a Jetson's power state jointly with a VLA policy's inference settings lower the energy per successful task? We measured it. It does not — and what does pay is the policy's time base.">
+<meta property="og:title" content="[Draft] LoopWatt: Energy per Successful Task for Chunked Robot Policies on an Edge SoC">
+<meta property="og:description" content="The arm is 71% of the energy per success, the SoC idles 81% of every control window, and free inference would save 8.8%. What pays is the time base: +16 points of success and -38% energy.">
+<meta property="og:type" content="website">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="draft">
+  <b>Preview.</b> The paper and this page are both still drafts &mdash; numbers, figures and
+  wording may change. Last built 15 December 2026.
+</div>
+
+<header>
+  <div class="wrap">
+    <h1>LoopWatt<span class="colon">:</span> Energy per Successful Task<br>for Chunked Robot Policies on an Edge SoC</h1>
+    <p class="subtitle">What a robot's energy budget actually looks like when you count the arm,
+      the failures, and the idle time &mdash; and which knob is worth turning.</p>
+
+    <p class="authors">
+      <a href="https://github.com/sucrammal">Marcus Lam</a><sup>1</sup>,
+      Mikul Saravanan<sup>1</sup>,
+      Shawn Kathuria<sup>1</sup>
+    </p>
+    <p class="affil"><sup>1</sup>Columbia University</p>
+    <p class="venue">COMS 6998: AI-Native Computing &middot; Fall 2026</p>
+
+    <div class="links">
+      <a class="btn" href="assets/loopwatt_paper.pdf">
+        <svg viewBox="0 0 384 512"><path d="M320 464c8.8 0 16-7.2 16-16V160H256c-17.7 0-32-14.3-32-32V48H64c-8.8 0-16 7.2-16 16V448c0 8.8 7.2 16 16 16H320zM0 64C0 28.7 28.7 0 64 0H229.5c17 0 33.3 6.7 45.3 18.7l90.5 90.5c12 12 18.7 28.3 18.7 45.3V448c0 35.3-28.7 64-64 64H64c-35.3 0-64-28.7-64-64V64z"/></svg>
+        Paper
+      </a>
+      <a class="btn" href="https://github.com/sucrammal/loopwatt">
+        <svg viewBox="0 0 496 512"><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8z"/></svg>
+        Code
+      </a>
+      <a class="btn" href="https://github.com/sucrammal/loopwatt/tree/main/sim/results">
+        <svg viewBox="0 0 512 512"><path d="M448 80v48c0 44.2-100.3 80-224 80S0 172.2 0 128V80C0 35.8 100.3 0 224 0S448 35.8 448 80zM393.2 214.7c20.8-7.4 39.9-16.9 54.8-28.6V288c0 44.2-100.3 80-224 80S0 332.2 0 288V186.1c14.9 11.8 34 21.2 54.8 28.6C99.7 230.7 159.5 240 224 240s124.3-9.3 169.2-25.3zM0 346.1c14.9 11.8 34 21.2 54.8 28.6C99.7 390.7 159.5 400 224 400s124.3-9.3 169.2-25.3c20.8-7.4 39.9-16.9 54.8-28.6V432c0 44.2-100.3 80-224 80S0 476.2 0 432V346.1z"/></svg>
+        Data
+      </a>
+    </div>
+  </div>
+</header>
+
+<section class="band">
+  <div class="wrap">
+    <p class="tagline">Work on efficient robot policies reports <b>faster inference</b>.
+      A robot is paid in <b>finished tasks</b>, and its arm draws power the whole time.
+      We measured what that changes.</p>
+    <div class="narrow">
+      <figure>
+        <img src="assets/fig3_energy_shares.png" alt="Three stacked bars showing the removable share of SoC energy, the arm's share of energy per success, and what free compute would save">
+        <figcaption><b>The budget this project is trying to cut.</b> At the measured operating
+          point the arm is 70.8% of the energy per success and the SoC 29.2%. Of the SoC's share,
+          only the part above the idle floor is removable at all &mdash; 30.2%. Driving inference
+          latency to zero would cut energy per success by <b>8.8%</b>. Everything an inference
+          optimisation can touch lives inside that last bar.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap narrow abstract">
+    <h2>Abstract</h2>
+    <p>Robot policies built on vision-language-action (VLA) models increasingly run on an on-board
+    system-on-chip, and work on making them efficient reports faster or cheaper inference. A robot,
+    however, is judged by finished tasks, and its arm draws power the whole time. We ask whether
+    choosing the SoC's power state jointly with the policy's inference settings lowers the
+    <b>energy per successful task</b> (<i>E</i><sub>succ</sub>), counting both chip and arm energy
+    over all attempts.</p>
+    <p>We built LoopWatt, which measures latency and rail power for SmolVLA on a Jetson AGX Orin
+    across 24 configurations (12 power states &times; two inference engines), converts latency into
+    action staleness in a LIBERO simulation, and prices every setting by <i>E</i><sub>succ</sub> on
+    paired initial states. <b>Joint tuning does not beat separate tuning</b> (0.0% on paired
+    episodes; 1.0% of power on the AGX, and 2.6% on an Orin Nano grid with no replicates). What
+    does pay is the policy's <b>time base</b>: running 20 instead of 10 actions per chunk raises
+    success from 63% to 79% and cuts <i>E</i><sub>succ</sub> by 38% (100 paired episodes,
+    <i>p</i> = 0.007), while even free inference would cut it by at most 8.8%, because the SoC
+    idles 81% of each control window and the arm dominates the rest. Latency matters only in whole
+    50&thinsp;ms control steps, so a percentage latency budget, as used by ActTune, can cost 40%
+    more energy per success.</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Four numbers</h2>
+    <div class="stats">
+      <div class="stat"><div class="n">70.8%</div><div class="l">of energy per success is the <b>arm</b>, not the chip</div></div>
+      <div class="stat"><div class="n">19.2%</div><div class="l">duty cycle &mdash; the SoC <b>idles</b> the rest of every control window</div></div>
+      <div class="stat"><div class="n alt">&minus;38%</div><div class="l"><i>E</i><sub>succ</sub> from one knob: <b>20 actions per chunk</b>, not 10</div></div>
+      <div class="stat"><div class="n alt">8.8%</div><div class="l">is all that <b>infinitely fast inference</b> would buy</div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Method</h2>
+    <div class="narrow">
+      <p>Three stages, each measured where it is real. <b>Stage 1</b> measures inference latency
+      and rail power for every power state on the board itself &mdash; no simulated watts.
+      <b>Stage 2</b> converts that latency into <i>action staleness</i> inside LIBERO: at 20&thinsp;Hz
+      a chunk computed from an observation <i>d</i> steps old executes its <i>d</i>-th action, so
+      latency only reaches the policy as <code>d = ceil(L / 50 ms)</code>. <b>Stage 3</b> prices
+      every configuration in joules per success, charging the arm for failed attempts too.</p>
+      <p>Every rate is measured on the same 50 initial states, so every comparison is paired and
+      tested with an exact McNemar test. The resolution floor is measured, not assumed: at
+      <i>n</i> = 50 a 14-point gap in this setup went unresolved, and only resolved at
+      <i>n</i> = 100.</p>
+    </div>
+    <figure>
+      <img src="assets/fig2_latency_split.png" alt="Stacked bars of prefix and action-expert latency for native and TensorRT engines on the AGX Orin and the Orin Nano">
+      <figcaption><b>Where the latency is, and why the obvious optimisation does not help.</b>
+        The SigLIP vision prefix runs once per chunk and is 92.0% of latency on the AGX and 96.1%
+        on the Nano. TensorRT makes the action expert 6.7&times; faster on the AGX and 9.4&times;
+        on the Nano &mdash; and barely moves the total, because it accelerates the small half.
+        Each board is shown at one power state; mixing states across bars inflates the speedup,
+        which an earlier draft of our own figure did.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Latency arrives in whole control steps</h2>
+    <div class="two">
+      <figure>
+        <img src="assets/fig7_staircase.png" alt="Inference latency plotted against delay steps as a staircase, with the free latency inside the current step marked">
+        <figcaption><b>The staircase.</b> Success does not care about milliseconds; it cares about
+          <i>d</i>. At the operating point there are 45&thinsp;ms of latency left inside the
+          current step that cost nothing at all, and a percentage budget leaves 34 of them
+          unspent.</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/fig6_success_vs_staleness.png" alt="Task success against delay steps: flat to d=4 then a collapse">
+        <figcaption><b>Flat, then a cliff.</b> Ten delay points, <i>n</i> = 50 each on shared
+          initial states. Success holds to <i>d</i> = 4 and collapses after; the shape replicates
+          on a second task, though its knee sits elsewhere.</figcaption>
+      </figure>
+    </div>
+    <div class="narrow">
+      <div class="note"><b>The critique this licenses.</b> A percentage latency budget cannot see
+        a quantisation boundary. <b>13 of our 24 measured states cross a delay step inside
+        ActTune's own +10% budget</b> &mdash; worst case <b>+40.0%</b> of <i>E</i><sub>succ</sub>
+        &mdash; while across the 11 that do not cross, there is a mean 37.2&thinsp;ms of free
+        latency against a 16.3&thinsp;ms budget, 2.28&times; more room than the rule permits. Too
+        loose and too strict at once. The replacement is a design rule, not a controller:
+        <i>spend latency up to the quantisation boundary, never past it.</i></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>The knob that pays is the time base</h2>
+    <div class="narrow">
+      <p>Staleness is not one number. A chunk at <code>(d, T_a)</code> executes indices
+      <i>d</i> &hellip; <i>d</i>+<i>T<sub>a</sub></i>&minus;1, and the project had assumed the mean
+      index summarised what the policy suffers. Holding that mean fixed and varying only the split
+      between a constant lag and an open-loop ramp separates them: <b>the delay is expensive and
+      the horizon is nearly free</b>, up to two seconds of open-loop execution.</p>
+    </div>
+    <figure>
+      <img src="assets/fig8_action_age.png" alt="Paired bars at four matched mean action ages, comparing a long-horizon ramp against a constant lag">
+      <figcaption><b>Same mean action age, very different success.</b> Four matched pairs,
+        <i>n</i> = 50 each, paired on initial state. Three of four resolve, all favouring the
+        long chunk. The practical consequence: a scheduler can spend staleness on the horizon
+        almost for free, and <i>T<sub>a</sub></i> costs nothing to change &mdash; no clock
+        settling, no switch.</figcaption>
+    </figure>
+    <div class="narrow">
+      <table>
+        <thead><tr><th>seed</th><th class="num">T<sub>a</sub> = 10</th><th class="num">T<sub>a</sub> = 20</th><th class="num">discordant</th><th class="num">p</th></tr></thead>
+        <tbody>
+          <tr><td>5000</td><td class="num">62%</td><td class="num">80%</td><td class="num">4&ndash;13</td><td class="num">0.049</td></tr>
+          <tr><td>9500</td><td class="num">64%</td><td class="num">78%</td><td class="num">4&ndash;11</td><td class="num">0.119</td></tr>
+          <tr class="hi"><td>pooled</td><td class="num">63%</td><td class="num">79%</td><td class="num">8&ndash;24</td><td class="num">0.007</td></tr>
+        </tbody>
+        <caption>Running 20 actions per chunk instead of 10 wins on accuracy <i>and</i> on energy
+          &mdash; <b>&minus;38% <i>E</i><sub>succ</sub></b> &mdash; which makes it the only knob in
+          the project that is a strict improvement rather than a trade. Read the per-seed split
+          before quoting the pooled number: seed 9500 alone does not resolve a 14-point gap, which
+          is this setup's measured resolution floor at <i>n</i> = 50.</caption>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Five knobs, and what each one did</h2>
+    <div class="narrow">
+      <p>The project's hypothesis was that some algorithmic knob couples to a power knob strongly
+      enough that tuning them jointly beats tuning them apart. We tested five. <b>Four are
+      degenerate</b>, and saying so precisely is more useful than the positive result would have
+      been.</p>
+    </div>
+    <figure class="full">
+      <img src="assets/fig_compression.png" alt="Two panels: success against weight sparsity and bit width, and the GLUESTICK rank sweep against latency">
+      <figcaption><b>Compression is a dial to 0.3 and then a cliff</b> (panel a). Quantization is
+        free to 6 bits and collapses at 4. Panel b is the one we find most instructive: a low-rank
+        correction that provably recovers the pruned weights &mdash; it closes 76% of the residual
+        against the dense layer &mdash; recovers <b>zero</b> of the task, 0/20 against dense's
+        15/20, while costing 228&thinsp;ms of latency. A metric that is not task success misranks
+        every setting it scores.</figcaption>
+    </figure>
+    <div class="two">
+      <figure>
+        <img src="assets/fig10b_kfloor.png" alt="Success against denoising steps K on two RoboTwin tasks, flat above a floor">
+        <figcaption><b>K is a floor, not a dial</b>, and it holds across two policy families.
+          SmolVLA's floor is K = 1, Diffusion Policy's on RoboTwin is K = 4. Above the floor,
+          more integration steps buy nothing.</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/fig10a_rtc.png" alt="Success with real-time chunking guidance on and off at K=1 and K=10">
+        <figcaption><b>The largest positive effect we measured was not ours.</b> Real-time chunking
+          guidance is worth <b>+28 points</b> at one integration step and nothing at ten &mdash;
+          which is also what retracted our own &ldquo;more denoising steps hurt&rdquo; claim as a
+          property of the policy.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Switching is impossible, not merely expensive</h2>
+    <div class="narrow">
+      <p>A per-chunk power controller has to change the power state between chunks. We measured
+      what that costs on the board, <i>n</i> = 40 per kind, rather than citing someone else's
+      number.</p>
+    </div>
+    <figure>
+      <img src="assets/fig_switching.png" alt="Horizontal bars of clock and mode switch return and settle times against the free latency in one control step">
+      <figcaption><b>441&thinsp;ms to settle a clock change, 1359&thinsp;ms for a power mode</b>
+        &mdash; against 25&thinsp;ms of free latency in a control step. That is 18&times; and
+        54&times; the room there is to spend. The phases a controller would switch between are
+        shorter still: grasp runs 426&thinsp;ms and transport 188&thinsp;ms, so neither is long
+        enough to switch into and back out of. An in-flight switch costs the inference nothing
+        measurable, so this is settling time, not a stall.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Tasks</h2>
+    <div class="tasks">
+      <figure><img src="assets/task_spatial0.png" alt="LIBERO spatial task initial state"><figcaption>spatial[0]<br>bowl to plate</figcaption></figure>
+      <figure><img src="assets/task_object0.png" alt="LIBERO object task initial state"><figcaption>object[0]<br>easy grasp</figcaption></figure>
+      <figure><img src="assets/task_goal5.png" alt="LIBERO goal task initial state"><figcaption>goal[5]<br>push, no grasp</figcaption></figure>
+      <figure><img src="assets/task_long3.png" alt="LIBERO long-horizon task initial state"><figcaption>long[3]<br>bowl in drawer</figcaption></figure>
+      <figure><img src="assets/task_long8.png" alt="LIBERO long-horizon task with two identical targets"><figcaption>long[8]<br>two moka pots</figcaption></figure>
+    </div>
+    <div class="narrow">
+      <p style="font-size:.9rem;color:var(--mut);text-align:justify">Initial states, rendered at
+      <code>--settle 0</code> so the frame is the state the caption claims. Delay tolerance varies
+      <b>7.7&times;</b> across these: 1.5 points of success lost per delay tick on the easy grasp,
+      5.5 on the hard one, and <b>11.5 on the pushing task</b>, where the object is coupled to the
+      arm only through contact and nothing re-attaches it. That spread &mdash; not the success
+      level &mdash; is what decides whether power tuning is worth anything on a given task.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap narrow">
+    <h2>What this does not show</h2>
+    <p><b>Arm energy is modelled, not measured.</b> We had no current-sensing rig on the arm, so
+    the actuator term comes from a nominal Panda model driven by simulated joint torques. The arm
+    dominating <i>E</i><sub>succ</sub> is the load-bearing claim of the paper and it rests on that
+    model. A measured arm could move the 70.8%.</p>
+    <p><b>All success rates are simulation.</b> The hardware grid is real &mdash; latency and rail
+    power are measured on the boards &mdash; but the policy quality profile is LIBERO.</p>
+    <p><b>The two boards must never be pooled.</b> The AGX rail is module-only and the Nano's is
+    the whole carrier, so only one cross-board direction is licensed. The Nano's decoupling figure
+    comes from a grid with one run per cell: its sign is safe, its magnitude is not.</p>
+    <p>Every number on this page regenerates by running a committed grader against a committed
+    CSV, and the figures are drawn by
+    <a href="https://github.com/sucrammal/loopwatt/blob/main/analysis/make_figures.py"><code>analysis/make_figures.py</code></a>.
+    The repository also keeps a <b>retraction ledger</b> of the claims that did not survive their
+    own audit, which is the part we would most want a reader to look at.</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap narrow">
+    <h2>BibTeX</h2>
+<pre><button onclick="navigator.clipboard.writeText(document.getElementById('bib').textContent);this.textContent='copied'">copy</button><code id="bib">@techreport{lam2026loopwatt,
+  title       = {LoopWatt: Energy per Successful Task for Chunked Robot
+                 Policies on an Edge SoC},
+  author      = {Lam, Marcus and Saravanan, Mikul and Kathuria, Shawn},
+  institution = {Columbia University},
+  note        = {COMS 6998: AI-Native Computing},
+  year        = {2026}
+}</code></pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p>Measured on a Jetson AGX Orin 64&thinsp;GB and an Orin Nano 8&thinsp;GB (Super).
+      Policy: <a href="https://huggingface.co/HuggingFaceVLA/smolvla_libero">SmolVLA</a> on
+      <a href="https://libero-project.github.io/">LIBERO</a>.</p>
+    <p>Page structure follows the <a href="https://nerfies.github.io/">Nerfies</a> template
+      convention. Source in the <a href="https://github.com/sucrammal/loopwatt">project
+      repository</a>.</p>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,119 @@
+/* LoopWatt project page. Structure follows the Nerfies template convention that
+   mobile-aloha, openvla and diffusion-policy all descend from: centred hero, pill
+   link buttons, narrow justified abstract, alternating section bands, BibTeX at the
+   bottom. Written directly rather than pulling Bulma -- same look, no dependency. */
+:root{
+  --blue:#2F5C8A; --orange:#E8713A; --dark:#363636;
+  --ink:#1c1f24; --mut:#6b727c; --line:#e6e9ed; --bg:#fff; --band:#fafbfc;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --sans:"Noto Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:1rem}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+     font-size:16.5px;line-height:1.7;-webkit-font-smoothing:antialiased}
+.wrap{max-width:62rem;margin:0 auto;padding:0 1.5rem}
+.narrow{max-width:46rem;margin:0 auto}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* ---- hero ---- */
+header{padding:4.5rem 0 3rem;text-align:center}
+h1{font-size:clamp(1.9rem,4.4vw,2.9rem);font-weight:700;line-height:1.2;
+   margin:0 auto .35rem;max-width:22em;letter-spacing:-.015em}
+h1 .colon{color:var(--blue)}
+.subtitle{font-size:clamp(1.05rem,2.2vw,1.35rem);font-weight:400;color:var(--mut);
+          margin:0 auto 1.6rem;max-width:30em;line-height:1.4}
+.authors{font-size:1.05rem;margin:0 0 .5rem}
+.authors sup{color:var(--blue);font-size:.72em}
+.affil{color:var(--mut);font-size:.95rem;margin:0}
+.affil sup{color:var(--blue)}
+.venue{color:var(--mut);font-size:.9rem;margin:.5rem 0 0}
+.links{display:flex;gap:.65rem;justify-content:center;flex-wrap:wrap;margin:2rem 0 0}
+.btn{display:inline-flex;align-items:center;gap:.5rem;padding:.55rem 1.25rem;
+     border-radius:2rem;background:var(--dark);color:#fff;font-size:.92rem;
+     font-weight:500;transition:.15s}
+.btn:hover{background:#000;text-decoration:none;color:#fff}
+.btn svg{width:1em;height:1em;fill:currentColor}
+
+/* ---- sections ---- */
+section{padding:3.4rem 0}
+section.band{background:var(--band);border-top:1px solid var(--line);
+             border-bottom:1px solid var(--line)}
+h2{font-size:1.65rem;font-weight:700;text-align:center;margin:0 0 1.6rem;
+   letter-spacing:-.01em}
+h3{font-size:1.12rem;font-weight:700;margin:2.4rem 0 .6rem}
+h3:first-of-type{margin-top:0}
+p{margin:0 0 1.05rem}
+.abstract p{text-align:justify;hyphens:auto}
+.tagline{text-align:center;font-size:1.2rem;line-height:1.55;color:var(--ink);
+         max-width:40em;margin:0 auto}
+.tagline b{color:var(--orange)}
+
+/* ---- stats ---- */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11.5rem,1fr));
+       gap:1.1rem;margin:0 0 .5rem}
+.stat{text-align:center;padding:1.1rem .8rem;background:#fff;border:1px solid var(--line);
+      border-radius:.5rem}
+.stat .n{font-size:2.15rem;font-weight:700;line-height:1;color:var(--blue);
+         letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat .n.alt{color:var(--orange)}
+.stat .l{font-size:.84rem;color:var(--mut);margin-top:.55rem;line-height:1.45}
+
+/* ---- figures ---- */
+figure{margin:1.8rem 0;padding:0}
+figure img{width:100%;height:auto;display:block}
+figcaption{font-size:.88rem;color:var(--mut);margin-top:.8rem;line-height:1.55;
+           text-align:justify}
+figcaption b{color:var(--ink);font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:2rem;align-items:start}
+@media(max-width:46rem){.two{grid-template-columns:1fr;gap:.5rem}}
+.tasks{display:grid;grid-template-columns:repeat(5,1fr);gap:.7rem;margin:1.5rem 0 .9rem}
+@media(max-width:46rem){.tasks{grid-template-columns:repeat(2,1fr)}}
+.tasks figure{margin:0}
+.tasks img{border-radius:.35rem}
+.tasks figcaption{font-size:.74rem;text-align:center;margin-top:.45rem;line-height:1.4}
+
+/* ---- table, callout, code ---- */
+table{width:100%;border-collapse:collapse;font-size:.92rem;margin:1.5rem 0}
+caption{caption-side:bottom;font-size:.86rem;color:var(--mut);padding-top:.8rem;
+        text-align:left;line-height:1.55}
+th,td{padding:.6rem .75rem;border-bottom:1px solid var(--line);text-align:left}
+thead th{font-size:.76rem;text-transform:uppercase;letter-spacing:.05em;
+         color:var(--mut);font-weight:600}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.hi td{background:#fff6f1;font-weight:600}
+.note{border-left:3px solid var(--orange);background:#fff8f4;padding:1rem 1.3rem;
+      margin:1.8rem 0;font-size:.95rem;border-radius:0 .4rem .4rem 0}
+.note b{color:var(--orange)}
+code{font-family:var(--mono);font-size:.88em;background:var(--band);
+     border:1px solid var(--line);padding:.08em .35em;border-radius:.25em}
+pre{background:var(--dark);color:#e8eaed;border-radius:.5rem;padding:1.25rem 1.4rem;
+    overflow-x:auto;font-family:var(--mono);font-size:.82rem;line-height:1.65;
+    position:relative;margin:0}
+pre code{background:none;border:none;color:inherit;padding:0;font-size:1em}
+pre button{position:absolute;top:.7rem;right:.7rem;font-size:.72rem;padding:.3rem .7rem;
+  border:1px solid #555;background:#2a2a2a;color:#bbb;border-radius:.3rem;cursor:pointer;
+  font-family:var(--sans)}
+pre button:hover{color:#fff;border-color:#888}
+footer{padding:2.5rem 0 4rem;color:var(--mut);font-size:.87rem;text-align:center}
+footer p{margin:0 0 .5rem}
+
+/* Paper figures are sized for a two-column print page, so their internal type is large.
+   Capping them near the text measure keeps that type proportionate to the prose. */
+.wrap > figure{max-width:52rem;margin-left:auto;margin-right:auto}
+.wrap > figure.full{max-width:none}  /* two-panel figures need the full measure */
+
+@media(max-width:46rem){
+  pre{font-size:.74rem;padding:1rem}
+  h1{font-size:1.65rem}
+  figcaption,.abstract p{text-align:left}
+  section{padding:2.4rem 0}
+}
+img,svg,pre,table{max-width:100%}
+
+/* Draft banner. Stays until the paper is final -- a preview that does not say so
+   is just a wrong page. */
+.draft{background:#fff4e6;border-bottom:1px solid #f0d9bd;color:#7a5222;
+       padding:.7rem 1.5rem;text-align:center;font-size:.88rem;line-height:1.5}
+.draft b{color:#a8651f}
