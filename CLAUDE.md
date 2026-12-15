@@ -1095,6 +1095,7 @@ bottleneck **B3**.
 | ActTune's latency budget, priced | — | `results/smolvla_feasibility.csv` | `analysis/acttune_budget.py` |
 | the Nano's own operating point | `jetson/nano_overnight.sh` (chains all phases) | `results/smolvla_feasibility_nano.csv` (240), `results/rail_split_nano_steady.csv` (24) | `analysis/nano_operating_point.py` |
 | P1 hardware grid (diffusion policy, pre-pivot) | `bench/run_overnight.sh` | `results/chunk_bench.csv` (1238) | `analysis/grid_report.py` + **`analysis/grid_defects.py`** |
+| **every figure in the final paper** | — | all of the above | **`analysis/make_figures.py`** (plots) + `sim/make_poster_figure.py --settle 0` (task renders) |
 | website clips | `sim/record_videos.sh` | `website_videos.csv` (6) → `sim/out/videos/website/` | — |
 
 **Shared helpers, use rather than re-implement:** `analysis/stats.py` (`mcnemar`, `wilson` — the
