@@ -13,6 +13,4 @@ done
 cp "$PAPER"/figs/task_*.png assets/
 cp "$PAPER"/main.pdf assets/loopwatt_paper.pdf
 
-# The banner names a build date; a refresh that leaves it stale is worse than none.
-sed -i '' "s|Last built [0-9]* [A-Za-z]* [0-9]*\.|Last built $(date '+%-d %B %Y').|" index.html
 echo "refreshed from $PAPER; review, then: git commit -am 'site: refresh figures' && git push"
