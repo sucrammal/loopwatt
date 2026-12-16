@@ -75,11 +75,11 @@
     <p>We built LoopWatt, which measures latency and rail power for SmolVLA on a Jetson AGX Orin
     across 24 configurations (12 power states &times; two inference engines), turns latency into
     action staleness in a LIBERO simulation, and prices every setting by <i>E</i><sub>succ</sub> on
-    paired starting scenes. <b>Tuning them together does not beat tuning them separately</b> (0.0%
-    on paired episodes; 1.0% of power on the AGX, and 2.6% on an earlier Orin Nano grid with one
-    run per cell). What does pay is how many actions the policy runs per chunk: 20 instead of 10
+    paired starting scenes. <b>Tuning them together does not beat tuning them separately</b> (a 0.4% gap on the main
+    grid and 0.0% on a paired confirmation run; 1.0% of power on the AGX, and 2.6% on an earlier Orin Nano grid with one
+    run per cell). We tested this at 10 actions per chunk; at 20 our data can't settle it. What does pay is how many actions the policy runs per chunk: 20 instead of 10
     raises success from 63% to 79% and cuts <i>E</i><sub>succ</sub> by 38% (100 paired episodes,
-    <i>p</i> = 0.007). Even free inference would cut it by at most 8.8%, because the chip idles 81%
+    <i>p</i> = 0.007; 95% interval 15 to 55%). Even free inference would cut it by at most 8.8%, because the chip idles 81%
     of each control window and the arm uses most of the rest. Latency only matters in whole
     50&thinsp;ms control steps, so a percentage latency budget, like the one ActTune uses, can cost
     40% more energy per success.</p>
@@ -115,7 +115,7 @@
     </div>
     <figure style="width:576px">
       <img src="assets/fig2_latency_split.png" alt="Stacked bars of prefix and action-expert latency for native and TensorRT engines on the AGX Orin and the Orin Nano">
-      <figcaption><b>Where the latency is.</b> The SigLIP vision prefix runs once per chunk and takes
+      <figcaption><b>Where the latency is.</b> The vision-language prefix runs once per chunk and takes
         92.0% of latency on the AGX and 96.1% on the Nano. TensorRT makes the action expert
         6.7&times; faster on the AGX and 9.4&times; faster on the Nano, but the total barely moves
         because the expert was the small part. Each board is shown at a single power state, since
@@ -132,8 +132,9 @@
       <figure style="width:454px">
         <img src="assets/fig7_staircase.png" alt="Inference latency plotted against delay steps as a staircase, with two 10% latency budgets shaded">
         <figcaption><b>The staircase.</b> Success depends on the step count <i>d</i>, not on
-          milliseconds. At the operating point, 45&thinsp;ms of latency inside the current step is
-          free, and a 10% latency budget leaves 34&thinsp;ms of it unused.</figcaption>
+          milliseconds. At a 105.2&thinsp;ms state, 45&thinsp;ms of latency inside the current step is free, and a 10%
+          latency budget leaves 34&thinsp;ms of it unused. At 195.8&thinsp;ms only 4&thinsp;ms is free, and
+          the same budget crosses into the next step.</figcaption>
       </figure>
       <figure style="width:458px">
         <img src="assets/fig6_success_vs_staleness.png" alt="Task success against delay steps: flat to d=4, then falling">
@@ -181,7 +182,9 @@
         <caption>Running 20 actions per chunk instead of 10 improves both success and energy
           (&minus;38% energy per success). It is the only change in the project that does both.
           Check the per-seed rows before quoting the pooled result: seed 9500 alone does not reach
-          significance, which matches this setup's measured detection limit at <i>n</i> = 50.</caption>
+          significance, which matches this setup's measured detection limit at <i>n</i> = 50. The
+          10-action baseline also varies by run (62% to 76%); pooling all four runs of it gives a
+          26% saving.</caption>
       </table>
     </div>
   </div>
@@ -234,7 +237,7 @@
       <figcaption><b>441&thinsp;ms to settle a clock change and 1359&thinsp;ms to change power
         mode</b>, against 25&thinsp;ms of free latency per control step. That is 18&times; and
         54&times; more than the budget. The task phases a controller would switch between are
-        shorter still (grasping takes 426&thinsp;ms, transport 188&thinsp;ms), so there is no time to
+        shorter still (grasping and transport each take about 300&thinsp;ms), so there is no time to
         switch in and back out. A switch during inference doesn't slow the inference itself; the
         cost is the settling time.</figcaption>
     </figure>
@@ -276,7 +279,7 @@
     <p>Every number on this page comes from a committed script run on committed CSV data, and the
     figures are drawn by
     <a href="https://github.com/sucrammal/loopwatt/blob/main/analysis/make_figures.py"><code>analysis/make_figures.py</code></a>.
-    The repository also keeps a <b>retraction ledger</b> of the claims that didn't hold up when we
+    The paper also includes a <b>retraction ledger</b> of the claims that didn't hold up when we
     rechecked them.</p>
   </div>
 </section>
