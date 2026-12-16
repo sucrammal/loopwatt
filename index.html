@@ -21,7 +21,7 @@
 
     <p class="authors">
       <a href="https://github.com/sucrammal">Marcus Lam</a><sup>*</sup>,
-      Mikul Saravanan<sup>*</sup>,
+      <a href="https://mikulsaravanan.com">Mikul Saravanan</a><sup>*</sup>,
       Shawn Kathuria<sup>*</sup>,
       <a href="https://www.cs.columbia.edu/tag/zishen-wan/">Zishen Wan</a>
     </p>
@@ -51,7 +51,7 @@
       A robot is judged by <b>finished tasks</b>, and its arm draws power the whole time.
       We measured what that changes.</p>
     <div class="narrow">
-      <figure>
+      <figure style="width:588px">
         <img src="assets/fig3_energy_shares.png" alt="Stacked bars showing the removable share of chip energy, the arm's share of energy per success, and what free inference would save">
         <figcaption><b>Where the energy goes.</b> At our operating point the arm is 70.8% of the
           energy per success and the chip is 29.2%. Only the chip's busy power above its idle
@@ -88,7 +88,7 @@
 
 <section class="band">
   <div class="wrap">
-    <h2>Four numbers</h2>
+    <h2>Results</h2>
     <div class="stats">
       <div class="stat"><div class="n">70.8%</div><div class="l">of energy per success goes to the <b>arm</b>, not the chip</div></div>
       <div class="stat"><div class="n">19.2%</div><div class="l">of each control window the chip is busy. It <b>idles</b> the rest.</div></div>
@@ -113,7 +113,7 @@
       <i>n</i> = 50 a 14-point gap was not significant, and it became significant at
       <i>n</i> = 100.</p>
     </div>
-    <figure>
+    <figure style="width:576px">
       <img src="assets/fig2_latency_split.png" alt="Stacked bars of prefix and action-expert latency for native and TensorRT engines on the AGX Orin and the Orin Nano">
       <figcaption><b>Where the latency is.</b> The SigLIP vision prefix runs once per chunk and takes
         92.0% of latency on the AGX and 96.1% on the Nano. TensorRT makes the action expert
@@ -127,15 +127,15 @@
 
 <section class="band">
   <div class="wrap">
-    <h2>Latency counts in whole control steps</h2>
+    <h2>Latency and task success</h2>
     <div class="two">
-      <figure>
+      <figure style="width:454px">
         <img src="assets/fig7_staircase.png" alt="Inference latency plotted against delay steps as a staircase, with two 10% latency budgets shaded">
         <figcaption><b>The staircase.</b> Success depends on the step count <i>d</i>, not on
           milliseconds. At the operating point, 45&thinsp;ms of latency inside the current step is
           free, and a 10% latency budget leaves 34&thinsp;ms of it unused.</figcaption>
       </figure>
-      <figure>
+      <figure style="width:458px">
         <img src="assets/fig6_success_vs_staleness.png" alt="Task success against delay steps: flat to d=4, then falling">
         <figcaption><b>Flat, then a cliff.</b> Ten delay values, 50 episodes each on the same
           starting scenes. Success holds up to <i>d</i> = 4 and falls after that. A second task
@@ -143,19 +143,19 @@
       </figure>
     </div>
     <div class="narrow">
-      <div class="note"><b>What this means for latency budgets.</b> A percentage budget can't see
+      <p>A percentage latency budget can't see these
         step edges. Under ActTune's +10% rule, 13 of our 24 measured states cross a step, and the
         worst one costs 40% more energy per success. The 11 states that don't cross have 37.2&thinsp;ms
         of free latency on average, but the rule only allows 16.3&thinsp;ms. So the rule is too loose
         and too strict at the same time. A simpler rule works better: use the free latency inside
-        the current step, and never cross into the next one.</div>
+        the current step, and never cross into the next one.</p>
     </div>
   </div>
 </section>
 
 <section>
   <div class="wrap">
-    <h2>The setting that pays: actions per chunk</h2>
+    <h2>Chunk length</h2>
     <div class="narrow">
       <p>Staleness isn't one number. A chunk at <code>(d, T_a)</code> runs actions <i>d</i> through
       <i>d</i>+<i>T<sub>a</sub></i>&minus;1. We had assumed the average action age was what
@@ -163,7 +163,7 @@
       <b>Delay is expensive, and a longer chunk is nearly free</b>, up to two seconds of running
       without a new plan.</p>
     </div>
-    <figure>
+    <figure style="width:469px">
       <img src="assets/fig8_action_age.png" alt="Paired bars at four matched average action ages, comparing low delay with a long chunk against high delay with a short chunk">
       <figcaption><b>Same average action age, very different success.</b> Four matched pairs, 50
         episodes each, paired on starting scene. Three of the four are significant, and all three
@@ -189,13 +189,13 @@
 
 <section class="band">
   <div class="wrap">
-    <h2>Five settings, and what each one did</h2>
+    <h2>Other policy settings</h2>
     <div class="narrow">
       <p>Our hypothesis was that some policy setting would interact with the power state strongly
       enough that tuning them together beats tuning them separately. We tested five settings.
       <b>Four of them did not pay off</b>, and why they didn't is as useful as a positive result.</p>
     </div>
-    <figure class="full">
+    <figure class="full" style="width:1013px">
       <img src="assets/fig_compression.png" alt="Two panels: success against weight sparsity and bit width, and the GLUESTICK rank sweep against latency">
       <figcaption><b>Compression works up to a point, then fails</b> (panel a). Success falls
         gradually with sparsity up to 0.3, then drops to zero. Quantization is free down to 6 bits
@@ -205,13 +205,13 @@
         ranks these settings wrong.</figcaption>
     </figure>
     <div class="two">
-      <figure>
+      <figure style="width:288px">
         <img src="assets/fig10b_kfloor.png" alt="Success against denoising steps K on two RoboTwin tasks, flat above a floor">
         <figcaption><b>Denoising steps set a floor, not a dial.</b> This holds across two policy
           families: SmolVLA works at K = 1, and Diffusion Policy on RoboTwin needs K = 4. Above the
           floor, more steps add nothing.</figcaption>
       </figure>
-      <figure>
+      <figure style="width:277px">
         <img src="assets/fig10a_rtc.png" alt="Success with real-time chunking guidance on and off at K=1 and K=10">
         <figcaption><b>The biggest gain we measured came from existing work.</b> Real-time chunking
           guidance adds 28 points at one denoising step and nothing at ten. It also explains our
@@ -223,13 +223,13 @@
 
 <section>
   <div class="wrap">
-    <h2>Switching power states mid-task is too slow</h2>
+    <h2>Power-state switching</h2>
     <div class="narrow">
       <p>A controller that picks a power state for each chunk has to switch states between chunks.
       We measured how long that takes on the board (40 runs of each kind) instead of relying on
       someone else's numbers.</p>
     </div>
-    <figure>
+    <figure style="width:610px">
       <img src="assets/fig_switching.png" alt="Horizontal bars of clock and mode switch times against the free latency in one control step">
       <figcaption><b>441&thinsp;ms to settle a clock change and 1359&thinsp;ms to change power
         mode</b>, against 25&thinsp;ms of free latency per control step. That is 18&times; and
@@ -262,7 +262,7 @@
 
 <section>
   <div class="wrap narrow">
-    <h2>What this does not show</h2>
+    <h2>Limitations</h2>
     <p><b>Arm energy is modeled, not measured.</b> We had no current sensor on the arm, so arm
     energy comes from a standard Panda model driven by simulated joint torques. The arm's large
     share of energy per success is the paper's main claim, and it depends on that model. A

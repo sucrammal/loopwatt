@@ -53,19 +53,18 @@ p{margin:0 0 1.05rem}
 /* ---- stats ---- */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11.5rem,1fr));
        gap:1.1rem;margin:0 0 .5rem}
-.stat{text-align:center;padding:1.1rem .8rem;background:#fff;border:1px solid var(--line);
-      border-radius:.5rem}
+.stat{text-align:center;padding:.4rem .8rem}
 .stat .n{font-size:2.15rem;font-weight:700;line-height:1;color:var(--blue);
          letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .stat .l{font-size:.84rem;color:var(--mut);margin-top:.55rem;line-height:1.45}
 
 /* ---- figures ---- */
-figure{margin:1.8rem 0;padding:0}
+figure{margin:1.8rem auto;padding:0;max-width:100%}
 figure img{width:100%;height:auto;display:block}
 figcaption{font-size:.88rem;color:var(--mut);margin-top:.8rem;line-height:1.55}
 figcaption b{color:var(--ink);font-weight:600}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:2rem;align-items:start}
-@media(max-width:46rem){.two{grid-template-columns:1fr;gap:.5rem}}
+.two{display:flex;flex-wrap:wrap;justify-content:center;gap:0 2rem;align-items:flex-start}
+.two figure{margin-left:0;margin-right:0}
 .tasks{display:grid;grid-template-columns:repeat(5,1fr);gap:.7rem;margin:1.5rem 0 .9rem}
 @media(max-width:46rem){.tasks{grid-template-columns:repeat(2,1fr)}}
 .tasks figure{margin:0}
@@ -81,9 +80,6 @@ thead th{font-size:.76rem;text-transform:uppercase;letter-spacing:.05em;
          color:var(--mut);font-weight:600}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 tr.hi td{font-weight:600;border-top:1px solid var(--ink)}
-.note{background:#fff;border:1px solid var(--line);border-radius:.5rem;
-      padding:1.1rem 1.4rem;margin:1.8rem 0;font-size:.95rem}
-.note b{color:var(--ink)}
 .small{font-size:.9rem;color:var(--mut)}
 code{font-family:var(--mono);font-size:.88em;background:var(--band);
      border:1px solid var(--line);padding:.08em .35em;border-radius:.25em}
@@ -98,10 +94,8 @@ pre button:hover{color:#fff;border-color:#888}
 footer{padding:2.5rem 0 4rem;color:var(--mut);font-size:.87rem;text-align:center}
 footer p{margin:0 0 .5rem}
 
-/* Paper figures are sized for a two-column print page, so their internal type is large.
-   Capping them near the text measure keeps that type proportionate to the prose. */
-.wrap > figure{max-width:52rem;margin-left:auto;margin-right:auto}
-.wrap > figure.full{max-width:none}  /* two-panel figures need the full measure */
+/* Every figure is shown at the same scale (80% of its 200 dpi render, set per figure in
+   index.html), so text inside all the plots is the same size. */
 
 @media(max-width:46rem){
   pre{font-size:.74rem;padding:1rem}
