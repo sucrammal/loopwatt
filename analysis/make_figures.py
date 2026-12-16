@@ -210,7 +210,7 @@ def fig7_staircase(out):
     unused = free - 0.10 * loose               # room the +10% rule forbids spending
     ax.annotate(f"+10% leaves\n{unused:.0f} ms unused", (loose - 8, 2.9), ha="right",
                 fontsize=6.4, color=NAVY, weight="bold")
-    ax.annotate("+10% crosses\na step", (worst + 8, 5.3), ha="left",
+    ax.annotate("+10% crosses\na step", (worst * 1.10 + 6, 3.3), ha="left",
                 fontsize=6.4, color=NAVY, weight="bold")
     ax.set_xlim(0, 300); ax.set_ylim(0, 6.6)
     ax.set_yticks([0, 1, 2, 3, 4, 5, 6])
