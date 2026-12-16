@@ -37,6 +37,7 @@ Every number and figure in the paper regenerates from the committed CSVs in `res
 python3 analysis/operating_point.py   # smoke test: L = 96.2 ms, d = 2, p = 76%, E_succ = 355 J
 python3 analysis/acttune_budget.py    # baselines table and the +10% budget analysis
 python3 analysis/ta_harden.py         # the chunk-length result
+python3 analysis/ta_uncertainty.py    # its interval, the T_a=20 contrast, phase durations
 python3 analysis/make_figures.py      # every plot in the paper
 ```
 
