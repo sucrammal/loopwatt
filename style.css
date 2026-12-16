@@ -1,7 +1,7 @@
 /* LoopWatt project page. Structure follows the Nerfies template convention that
    mobile-aloha, openvla and diffusion-policy all descend from: centred hero, pill
    link buttons, narrow justified abstract, alternating section bands, BibTeX at the
-   bottom. Written directly rather than pulling Bulma -- same look, no dependency. */
+   bottom. Written directly rather than pulling in Bulma: same look, no dependency. */
 :root{
   --blue:#2F5C8A; --orange:#E8713A; --dark:#363636;
   --ink:#1c1f24; --mut:#6b727c; --line:#e6e9ed; --bg:#fff; --band:#fafbfc;
@@ -48,7 +48,7 @@ p{margin:0 0 1.05rem}
 .abstract p{text-align:justify;hyphens:auto}
 .tagline{text-align:center;font-size:1.2rem;line-height:1.55;color:var(--ink);
          max-width:40em;margin:0 auto}
-.tagline b{color:var(--orange)}
+.tagline b{color:var(--ink)}
 
 /* ---- stats ---- */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11.5rem,1fr));
@@ -57,14 +57,12 @@ p{margin:0 0 1.05rem}
       border-radius:.5rem}
 .stat .n{font-size:2.15rem;font-weight:700;line-height:1;color:var(--blue);
          letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.stat .n.alt{color:var(--orange)}
 .stat .l{font-size:.84rem;color:var(--mut);margin-top:.55rem;line-height:1.45}
 
 /* ---- figures ---- */
 figure{margin:1.8rem 0;padding:0}
 figure img{width:100%;height:auto;display:block}
-figcaption{font-size:.88rem;color:var(--mut);margin-top:.8rem;line-height:1.55;
-           text-align:justify}
+figcaption{font-size:.88rem;color:var(--mut);margin-top:.8rem;line-height:1.55}
 figcaption b{color:var(--ink);font-weight:600}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:2rem;align-items:start}
 @media(max-width:46rem){.two{grid-template-columns:1fr;gap:.5rem}}
@@ -82,10 +80,11 @@ th,td{padding:.6rem .75rem;border-bottom:1px solid var(--line);text-align:left}
 thead th{font-size:.76rem;text-transform:uppercase;letter-spacing:.05em;
          color:var(--mut);font-weight:600}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-tr.hi td{background:#fff6f1;font-weight:600}
-.note{border-left:3px solid var(--orange);background:#fff8f4;padding:1rem 1.3rem;
-      margin:1.8rem 0;font-size:.95rem;border-radius:0 .4rem .4rem 0}
-.note b{color:var(--orange)}
+tr.hi td{font-weight:600;border-top:1px solid var(--ink)}
+.note{background:#fff;border:1px solid var(--line);border-radius:.5rem;
+      padding:1.1rem 1.4rem;margin:1.8rem 0;font-size:.95rem}
+.note b{color:var(--ink)}
+.small{font-size:.9rem;color:var(--mut)}
 code{font-family:var(--mono);font-size:.88em;background:var(--band);
      border:1px solid var(--line);padding:.08em .35em;border-radius:.25em}
 pre{background:var(--dark);color:#e8eaed;border-radius:.5rem;padding:1.25rem 1.4rem;
@@ -111,9 +110,3 @@ footer p{margin:0 0 .5rem}
   section{padding:2.4rem 0}
 }
 img,svg,pre,table{max-width:100%}
-
-/* Draft banner. Stays until the paper is final -- a preview that does not say so
-   is just a wrong page. */
-.draft{background:#fff4e6;border-bottom:1px solid #f0d9bd;color:#7a5222;
-       padding:.7rem 1.5rem;text-align:center;font-size:.88rem;line-height:1.5}
-.draft b{color:#a8651f}
